@@ -31,6 +31,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("ytdlp_updated", false)
         set(v) { sp.edit().putBoolean("ytdlp_updated", v).apply() }
 
+    /** Aus Playlist-Vorschlägen geladene Songs gleich in diese Playlist legen. */
+    var suggestToPlaylist: Boolean
+        get() = sp.getBoolean("suggest_to_playlist", true)
+        set(v) { sp.edit().putBoolean("suggest_to_playlist", v).apply() }
+
     var sortByPlays: Boolean
         get() = sp.getBoolean("sort_plays", false)
         set(v) { sp.edit().putBoolean("sort_plays", v).apply() }

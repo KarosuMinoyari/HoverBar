@@ -130,6 +130,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 uploadLock.withLock {
                     for (s in Upload.pending(ctx, Downloader.localSongs(ctx), loaded.library)) Upload.upload(ctx, tree, loaded.folderId, s)
                     Edits.forwardDownloadEdits(ctx, tree, loaded.folderId, Downloader.localSongs(ctx), loaded.library)
+                    // sobald der PC einen vorgemerkten Download eingelesen hat: in seine Playlist eintragen lassen
+                    for (s in Downloader.localSongs(ctx)) {
+                        val playlist = Downloader.playlistOf(ctx, s.id) ?: continue
+                        val onPc = loaded.library.songs.firstOrNull { Upload.marker(s.id) in it.file } ?: continue
+                        Edits.addToPlaylist(ctx, tree, loaded.folderId, playlist, listOf(onPc.id))
+                        Downloader.setPlaylist(ctx, s.id, null)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -143,10 +150,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val base = cloud
         // was der PC schon eingelesen hat, nicht doppelt zeigen
         val local = Downloader.localSongs(getApplication()).filter { s -> base?.songs?.none { Upload.marker(s.id) in it.file } != false }
+        // vorgemerkte Downloads schon jetzt in ihrer Playlist zeigen
+        val pending = local.mapNotNull { s -> Downloader.playlistOf(getApplication(), s.id)?.let { it to s.id } }.groupBy({ it.first }, { it.second })
         library.value = when {
             local.isEmpty() -> base
             base == null -> Library(local, emptyList(), emptyList(), "")
-            else -> base.copy(songs = base.songs + local)
+            else -> base.copy(songs = base.songs + local, playlists = base.playlists.map { Playlist(it.name, it.songIds + pending[it.name].orEmpty()) })
         }
     }
 

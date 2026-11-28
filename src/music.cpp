@@ -1261,6 +1261,7 @@ void Player_Play(const std::vector<std::wstring>& ids, int start) {
         if (!g_player) {
             g_player = wmp::MediaPlayer();
             g_player.AudioCategory(wmp::MediaPlayerAudioCategory::Media);
+            g_player.RealTimePlayback(g_eqOn);
             g_player.Volume(g_volume * g_duck);
         }
         g_list = wmp::MediaPlaybackList();
@@ -1348,11 +1349,11 @@ void Player_SetModes(bool shuffle, int repeat) {
     ApplyPlayModes();
 }
 
-int Eq_Count() { return eq::kPresetCount; }
-const wchar_t* Eq_Name(int preset) { return preset >= 0 && preset < eq::kPresetCount ? eq::kPresets[preset].name : eq::kPresets[0].name; }
-void Player_SetEq(bool on, int preset) {
+void Player_SetEq(bool on, const int* db8) {
     g_eqOn = on;
-    eq::g_preset = on ? preset : 0;
+    eq::Set(on ? db8 : nullptr);
+    // Echtzeit-Modus: sonst liest der Player rund 7 s im Voraus und eine Änderung ist erst dann zu hören
+    try { if (g_player) g_player.RealTimePlayback(on); } catch (...) {}
     if (!on || g_listEq || !g_player || !g_list) return;
     // der laufende Song spielt noch am Equalizer vorbei: Liste an derselben Stelle neu aufbauen
     PlayerState st = Player_State();
@@ -1372,6 +1373,7 @@ void Player_Preview(const std::wstring& id, double from, double to) {
         if (!g_player) {
             g_player = wmp::MediaPlayer();
             g_player.AudioCategory(wmp::MediaPlayerAudioCategory::Media);
+            g_player.RealTimePlayback(g_eqOn);
             g_player.Volume(g_volume * g_duck);
         }
         auto src = wmc::MediaSource::CreateFromUri(winrt::Windows::Foundation::Uri(FileUri(g_songs[i].file)));
@@ -2302,11 +2304,12 @@ static DWORD WINAPI SuggestThread(LPVOID pp) {
     delete p;
     return 0;
 }
-void Music_Suggest() {
+void Music_Suggest(const std::vector<std::wstring>& fromIds) {
     auto* p = new SuggestParams();
     std::vector<std::pair<int, std::wstring>> top;  // Gewicht, Künstler
     for (auto& s : g_songs) {
         p->owned.push_back(LowerStr(s.title));
+        if (!fromIds.empty() && std::find(fromIds.begin(), fromIds.end(), s.id) == fromIds.end()) continue;  // Künstler nur aus der Playlist
         std::wstring a = s.artist.substr(0, s.artist.find_first_of(L",&;"));
         while (!a.empty() && a.back() == L' ') a.pop_back();
         if (a.empty()) continue;

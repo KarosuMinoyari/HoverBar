@@ -69,7 +69,7 @@ fun Cover(song: Song?, size: androidx.compose.ui.unit.Dp?, modifier: Modifier = 
 }
 
 @Composable
-fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> Unit, onPickFolder: () -> Unit, onSuggest: () -> Unit) {
+fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> Unit, onPickFolder: () -> Unit, onSuggest: (String?) -> Unit) {
     val library by vm.library.collectAsState()
     val loading by vm.loading.collectAsState()
     val error by vm.error.collectAsState()
@@ -96,7 +96,7 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
                 Text("Bibliothek", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                 Text("${library?.songs?.size ?: 0} Songs", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton(onClick = onSuggest) { Icon(HmIcons.Star, "Vorschläge", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton(onClick = { onSuggest(null) }) { Icon(HmIcons.Star, "Vorschläge", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton(onClick = { showHelp = true }) { Icon(HmIcons.Download, "Von YouTube laden", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton(onClick = { vm.refresh() }) { Icon(HmIcons.Refresh, "Aktualisieren", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton(onClick = onSettings) { Icon(HmIcons.Gear, "Einstellungen", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -151,7 +151,7 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
                     val pl = lib.playlists.firstOrNull { it.name == openPlaylist }
                     val songs = pl?.let { vm.songs(it.songIds) } ?: emptyList()
                     var adding by remember { mutableStateOf(false) }
-                    SongList(vm, pl?.name ?: "", songs, currentId, favorites, emptyText = "Diese Playlist ist leer.", onAdd = { adding = true })
+                    SongList(vm, pl?.name ?: "", songs, currentId, favorites, emptyText = "Diese Playlist ist leer.", onAdd = { adding = true }, onSimilar = pl?.takeIf { songs.isNotEmpty() }?.let { p -> { onSuggest(p.name) } })
                     if (adding && pl != null) AddSongsDialog(lib.songs.filter { !it.id.startsWith("yt:") && it.id !in pl.songIds }, onClose = { adding = false }) {
                         vm.addToPlaylist(pl.name, it)
                         adding = false
@@ -337,7 +337,7 @@ private fun PlaylistList(vm: MusicViewModel, lib: Library, onOpen: (String) -> U
 @Composable
 private fun SongList(
     vm: MusicViewModel, title: String, songs: List<Song>, currentId: String?, favorites: List<String>,
-    emptyText: String, sortable: Boolean = false, playsTick: Int = 0, onAdd: (() -> Unit)? = null,
+    emptyText: String, sortable: Boolean = false, playsTick: Int = 0, onAdd: (() -> Unit)? = null, onSimilar: (() -> Unit)? = null,
 ) {
     val byPlays by vm.sortByPlays.collectAsState()
     var editing by remember { mutableStateOf<Song?>(null) }
@@ -367,6 +367,7 @@ private fun SongList(
                 }
             }
         }
+        if (onSimilar != null) item { TextButton(onClick = onSimilar, modifier = Modifier.padding(horizontal = 12.dp)) { Text("Ähnliche Songs finden ›") } }
         if (songs.isEmpty()) item { Text(emptyText, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         itemsIndexed(songs, key = { _, s -> s.id }) { i, s ->
             val playing = s.id == currentId

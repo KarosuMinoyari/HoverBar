@@ -43,6 +43,32 @@ inline std::wstring StampLine(std::wstring line, double seconds) {
     return t + line;
 }
 
+// Für die Tabellenansicht im Editor: hinter die Zeitstempel am Zeilenanfang ein Tabulatorzeichen setzen (add) bzw. wieder entfernen.
+// In der Datei steht nie ein Tabulator an dieser Stelle.
+inline std::wstring LrcColumns(const std::wstring& text, bool add) {
+    std::wstring out;
+    for (size_t a = 0; a <= text.size();) {
+        size_t nl = text.find_first_of(L"\r\n", a);
+        size_t end = nl == std::wstring::npos ? text.size() : nl;
+        size_t p = a;  // hinter dem letzten Zeitstempel
+        while (p + 2 < end && text[p] == L'[' && text[p + 1] >= L'0' && text[p + 1] <= L'9') {
+            size_t close = text.find(L']', p);
+            if (close == std::wstring::npos || close >= end) break;
+            p = close + 1;
+        }
+        size_t rest = p;
+        if (p > a)
+            while (rest < end && text[rest] == L'\t') rest++;
+        out.append(text, a, p - a);
+        if (add && p > a) out += L'\t';
+        out.append(text, rest, end - rest);
+        if (nl == std::wstring::npos) break;
+        out += text[nl];
+        a = nl + 1;
+    }
+    return out;
+}
+
 // CSV mit Anführungszeichen ("" = ein Anführungszeichen, Komma und Zeilenumbruch darin erlaubt); BOM wird übersprungen
 inline std::vector<std::vector<std::string>> ParseCsv(const std::string& s) {
     std::vector<std::vector<std::string>> rows;

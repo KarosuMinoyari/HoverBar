@@ -34,6 +34,11 @@ int main() {
     CHECK(StampLine(L"Hallo", 65.239) == L"[01:05.24]Hallo");
     CHECK(StampLine(L"[00:01.00][00:09]Hallo", 0) == L"[00:00.00]Hallo");
     CHECK(StampLine(L"[Refrain]", 1) == L"[00:01.00][Refrain]");
+    std::wstring lrcText = L"[00:01.00]Eins\r\n[00:02.00][00:03.00] Zwei\r\n[Refrain]\r\nohne\r\n[00:04.00]";
+    std::wstring cols = LrcColumns(lrcText, true);
+    CHECK(cols == L"[00:01.00]\tEins\r\n[00:02.00][00:03.00]\t Zwei\r\n[Refrain]\r\nohne\r\n[00:04.00]\t");
+    CHECK(LrcColumns(cols, false) == lrcText);
+    CHECK(LrcColumns(cols, true) == cols);
     puts("ok");
     return 0;
 }

@@ -100,6 +100,18 @@ object Suggestions {
 
     private val shown = HashSet<String>()  // in dieser Sitzung schon vorgeschlagen
 
+    /** Playlist, zu der die Vorschläge passen sollen (null = ganze Bibliothek). */
+    val from = MutableStateFlow<String?>(null)
+
+    /** Quelle wechseln; die alte Liste gilt dann nicht mehr. False, solange noch eine Suche läuft. */
+    fun openFor(playlist: String?): Boolean {
+        if (from.value == playlist) return true
+        if (busy.value) return false
+        from.value = playlist
+        list.value = null
+        return true
+    }
+
     fun load(artists: List<String>, owned: Set<String>) {
         if (busy.value) return
         busy.value = true
@@ -144,9 +156,14 @@ fun SuggestScreen(vm: MusicViewModel, onClose: () -> Unit) {
         }
     }
 
+    val from by Suggestions.from.collectAsState()
+    var toPlaylist by remember { mutableStateOf(Prefs(ctx).suggestToPlaylist) }
+
     fun reload() {
         val songs = library?.songs.orEmpty()
-        Suggestions.load(Suggestions.topArtists(songs, { vm.plays(it) }, 12), songs.map { it.title.lowercase() }.toSet())
+        val ids = library?.playlists?.firstOrNull { it.name == from }?.songIds?.toSet()
+        val basis = if (ids == null) songs else songs.filter { it.id in ids }
+        Suggestions.load(Suggestions.topArtists(basis, { vm.plays(it) }, 12), songs.map { it.title.lowercase() }.toSet())
     }
     LaunchedEffect(library != null) { if (ideas == null && library != null) reload() }
 
@@ -180,7 +197,7 @@ fun SuggestScreen(vm: MusicViewModel, onClose: () -> Unit) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) { detectTapGestures { } }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(HmIcons.Back, "Zurück") }
-            Text("Vorschläge", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(from?.let { "Passend zu $it" } ?: "Vorschläge", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             TextButton(onClick = { player.reset(); playing = null; reload() }) { Text("Neue Songs") }
         }
         androidx.compose.material3.OutlinedTextField(
@@ -200,6 +217,10 @@ fun SuggestScreen(vm: MusicViewModel, onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Album-Cover zeigen", Modifier.weight(1f), fontSize = 14.sp)
             Switch(look.suggestCovers, { vm.setLook(look.copy(suggestCovers = it)) })
+        }
+        if (from != null) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Geladene Songs in die Playlist legen", Modifier.weight(1f), fontSize = 14.sp)
+            Switch(toPlaylist, { toPlaylist = it; Prefs(ctx).suggestToPlaylist = it })
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp))
         val items = ideas.orEmpty()
@@ -223,7 +244,7 @@ fun SuggestScreen(vm: MusicViewModel, onClose: () -> Unit) {
                             Text(idea.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (p == 1f) Text("✓", fontSize = 20.sp, color = MaterialTheme.colorScheme.primary)
-                        else IconButton(onClick = { Downloader.downloadMatch(ctx, idea) }, enabled = video == null) {
+                        else IconButton(onClick = { Downloader.downloadMatch(ctx, idea, from.takeIf { toPlaylist }) }, enabled = video == null) {
                             Icon(HmIcons.Download, "Laden", tint = MaterialTheme.colorScheme.primary)
                         }
                     }

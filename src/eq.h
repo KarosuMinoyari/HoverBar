@@ -49,7 +49,13 @@ inline constexpr Preset kPresets[] = {
     {L"Treble Reducer", {0, 0, 0, 0, -1, -3, -5, -6}},
 };
 constexpr int kPresetCount = (int)(sizeof(kPresets) / sizeof(kPresets[0]));
-inline std::atomic<int> g_preset{0};  // gilt sofort für alle laufenden Quellen
+// aktuelle Reglerstellungen in dB; gelten sofort für alle laufenden Quellen
+inline std::atomic<int> g_db[kBands]{};
+inline std::atomic<int> g_version{0};
+inline void Set(const int* db) {
+    for (int i = 0; i < kBands; i++) g_db[i] = db ? db[i] : 0;
+    g_version++;
+}
 
 // Glockenfilter (RBJ), eine Oktave breit
 struct Biquad {
@@ -73,23 +79,26 @@ struct Biquad {
 struct Filter {
     Biquad band[kBands];
     double gain = 1;
-    int preset = -1;
+    int version = -1;
+    bool flat = true;
     // in: -1..1 je Kanal abwechselnd; out: 16 Bit. Voreinstellung "Flat" lässt den Ton unverändert.
     void Process(const float* in, short* out, size_t samples) {
-        int p = g_preset;
-        if (p < 0 || p >= kPresetCount) p = 0;
-        if (p != preset) {
-            preset = p;
+        int v = g_version;
+        if (v != version) {
+            version = v;
             double top = 0;
+            flat = true;
             for (int i = 0; i < kBands; i++) {
-                band[i].Set(kFreq[i], kPresets[p].db[i]);
-                top = std::max(top, kPresets[p].db[i]);
+                double db = g_db[i];
+                band[i].Set(kFreq[i], db);
+                top = std::max(top, db);
+                flat = flat && db == 0;
             }
             gain = std::pow(10.0, -0.6 * top / 20.0);  // etwas leiser, damit Anhebungen nicht übersteuern
         }
         for (size_t i = 0; i < samples; i++) {
             double x = in[i] * gain;
-            if (p)
+            if (!flat)
                 for (auto& b : band) x = b.Run(x, (int)(i % kChannels));
             out[i] = (short)std::lround(std::max(-1.0, std::min(1.0, x)) * 32767.0);
         }

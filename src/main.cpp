@@ -32,6 +32,7 @@
 #include "qrcode.h"
 #include "popup.h"
 #include "lrcedit.h"
+#include "eqwin.h"
 #include "parse.h"
 #include "fileio.h"
 #include <wincrypt.h>
@@ -236,7 +237,7 @@ enum class HT {
     // Musik
     MusicJob, MusicEmpty, MCard, MTile, MMore, MPlayAll, MRow, PlHead, PlUp, PlDown, PlDelete, PlDrop, PlSongRow,
     AllSongRow, AllSongAdd, AllSongEdit, MusicOpen, MProgress, EditCover, EditBtn, EditInfo, CoverPick, EditLabel, EditField,
-    MAlbum, VolIcon, MusicManage, MSize, MSort, GrabKeyBtn, MReload, TimerWheel, TimerShow, TimerBtn, CtlKeyBtn, ImportBtn, SuggestRow, SuggestAdd, SuggestInfo, SuggestReload, SuggestCovers, TodoRow, TodoDel, CalSync, TutorialOpen, TutCard, TutBtn, TutSetting, InfoLink, InfoText, LrcEdit, EqBtn, SuggestOpen
+    MAlbum, VolIcon, MusicManage, MSize, MSort, GrabKeyBtn, MReload, TimerWheel, TimerShow, TimerBtn, CtlKeyBtn, ImportBtn, SuggestRow, SuggestAdd, SuggestInfo, SuggestReload, SuggestCovers, TodoRow, TodoDel, CalSync, TutorialOpen, TutCard, TutBtn, TutSetting, InfoLink, InfoText, LrcEdit, EqBtn, SuggestOpen, NpEdit, PlSuggest, SuggestToPl
 };
 struct Hit {
     RECT rc;
@@ -554,15 +555,19 @@ struct State {
     std::wstring zoneText;
     bool mouseWasDown = false;
     bool suggestOn = false, suggestBusy = false, suggestDone = false;  // Erweiterung "Vorschläge"
+    std::wstring suggestFrom;                     // Name der Playlist, zu der die Vorschläge passen (leer = ganze Bibliothek)
+    std::vector<std::wstring> suggestIds;         //   ihre Songs
+    bool suggestAddPl = true;                     // von dort geladene Songs gleich in die Playlist legen
     bool eqOn = false;                            // Erweiterung "Equalizer"
-    int eqPreset = 0;
+    eqwin::Gains eqDb{};
+    bool lrcOn = false;                           // Erweiterung "Songtext-Editor"
     std::vector<Suggestion> suggestions;
     int previewing = -1;
     bool previewLoading = false;                  // Suchtreffer: Adresse der Tonspur wird noch geholt
     bool showSearch = false, searchBusy = false;  // die Vorschläge-Seite zeigt gerade Suchtreffer
     std::vector<Suggestion> found;
     bool kbdNav = false;                        // zuletzt mit Pfeiltasten navigiert (Enter aktiviert dann die Markierung)
-    bool sortPlays = false;                    // "Alle Songs" nach Wiedergaben statt Titel
+    int sortMode = 0;                          // "Alle Songs": 0 Titel, 1 meistgespielt, 2 neueste zuerst
     bool hotCapture = false;                     // wartet in den Einstellungen auf eine neue Taste
     // Musik-Player
     MediaInfo media;               // aktuelle Wiedergabe (ohne Bild)
@@ -676,7 +681,7 @@ static void InitIni() {
     g.hotVk = GetPrivateProfileIntW(L"Einstellungen", L"Taste", VK_END, g.ini.c_str());
     g.grabVk = GetPrivateProfileIntW(L"Einstellungen", L"LinkTasteVk", VK_END, g.ini.c_str());
     g.grabMods = GetPrivateProfileIntW(L"Einstellungen", L"LinkTasteMods", MOD_ALT, g.ini.c_str());
-    g.sortPlays = GetPrivateProfileIntW(L"Musik", L"NachWiedergaben", 0, g.ini.c_str()) != 0;
+    g.sortMode = GetPrivateProfileIntW(L"Musik", L"Sortierung", GetPrivateProfileIntW(L"Musik", L"NachWiedergaben", 0, g.ini.c_str()) != 0, g.ini.c_str()) % 3;
     g.tileCovers = GetPrivateProfileIntW(L"Einstellungen", L"KachelCover", 1, g.ini.c_str()) != 0;
     g.songLines = GetPrivateProfileIntW(L"Einstellungen", L"Trennlinien", 1, g.ini.c_str()) != 0;
     g.hotMods = GetPrivateProfileIntW(L"Einstellungen", L"TasteMods", 0, g.ini.c_str());
@@ -694,9 +699,19 @@ static void InitIni() {
     g.spacing = std::max(80, std::min(160, (int)GetPrivateProfileIntW(L"Einstellungen", L"Zeilenabstand", 100, g.ini.c_str())));
     g.suggestOn = GetPrivateProfileIntW(L"Erweiterungen", L"Vorschlaege", 0, g.ini.c_str()) != 0;
     g.suggestCovers = GetPrivateProfileIntW(L"Erweiterungen", L"VorschlagCover", 1, g.ini.c_str()) != 0;
+    g.suggestAddPl = GetPrivateProfileIntW(L"Erweiterungen", L"VorschlagInPlaylist", 1, g.ini.c_str()) != 0;
     g.eqOn = GetPrivateProfileIntW(L"Erweiterungen", L"Equalizer", 0, g.ini.c_str()) != 0;
-    g.eqPreset = std::max(0, std::min(Eq_Count() - 1, (int)GetPrivateProfileIntW(L"Erweiterungen", L"EqVoreinstellung", 0, g.ini.c_str())));
-    Player_SetEq(g.eqOn, g.eqPreset);
+    {
+        std::wstring v = IniGet(L"Erweiterungen", L"EqWerte");
+        size_t p = 0;
+        for (int i = 0; i < eq::kBands && p < v.size(); i++) {
+            g.eqDb[i] = std::max(-eqwin::kMax, std::min(eqwin::kMax, _wtoi(v.c_str() + p)));
+            size_t c = v.find(L',', p);
+            p = c == std::wstring::npos ? v.size() : c + 1;
+        }
+    }
+    Player_SetEq(g.eqOn, g.eqDb.data());
+    g.lrcOn = GetPrivateProfileIntW(L"Erweiterungen", L"SongtextEditor", 0, g.ini.c_str()) != 0;
     g.tutorialSeen = GetPrivateProfileIntW(L"Einstellungen", L"TutorialGesehen", 0, g.ini.c_str()) != 0;
     g.tutorialInSettings = GetPrivateProfileIntW(L"Einstellungen", L"TutorialReiter", 0, g.ini.c_str()) != 0;
     g.todoOn = GetPrivateProfileIntW(L"Erweiterungen", L"Todo", 0, g.ini.c_str()) != 0;
@@ -1724,11 +1739,11 @@ static void LayoutSuggested(int W, int pad, int y0) {
         if (g.suggestOn) g.hits.push_back({{pad + cw - S(16) - 2 * bw - S(10), by5, pad + cw - S(16) - bw - S(10), by5 + bh}, HT::PlugBtn, 15});
         y += ch5 + S(12);
     }
-    for (int card = 5; card <= 7; card++) {  // Kalender, To-do-Liste, Equalizer
+    for (int card = 5; card <= 8; card++) {  // Kalender, To-do-Liste, Equalizer, Songtext-Editor
         int h6 = S(130);
         g.hits.push_back({{pad, y, pad + cw, y + h6}, HT::PlugCard, card});
-        int by6 = y + h6 - S(14) - bh, id = card == 5 ? 16 : card == 6 ? 18 : 26;
-        bool on = card == 5 ? g.calendarOn : card == 6 ? g.todoOn : g.eqOn;
+        int by6 = y + h6 - S(14) - bh, id = card == 5 ? 16 : card == 6 ? 18 : card == 7 ? 26 : 28;
+        bool on = card == 5 ? g.calendarOn : card == 6 ? g.todoOn : card == 7 ? g.eqOn : g.lrcOn;
         g.hits.push_back({{pad + cw - S(16) - bw, by6, pad + cw - S(16), by6 + bh}, HT::PlugBtn, id});
         if (on) g.hits.push_back({{pad + cw - S(16) - 2 * bw - S(10), by6, pad + cw - S(16) - bw - S(10), by6 + bh}, HT::PlugBtn, id + 1});
         y += h6 + S(12);
@@ -1958,7 +1973,9 @@ static void BuildMusic() {
     g.mAll.clear();
     for (int i = 0; i < (int)songs.size(); i++) g.mAll.push_back(i);
     std::sort(g.mAll.begin(), g.mAll.end(), [&](int a, int b) {
-        if (g.sortPlays && songs[a].plays != songs[b].plays) return songs[a].plays > songs[b].plays;
+        // neu importierte Songs werden hinten an die Bibliothek angehängt: die Reihenfolge dort ist das Importdatum
+        if (g.sortMode == 2) return a > b;
+        if (g.sortMode == 1 && songs[a].plays != songs[b].plays) return songs[a].plays > songs[b].plays;
         return lstrcmpiW(songs[a].title.c_str(), songs[b].title.c_str()) < 0;
     });
     BuildFavRecent();
@@ -2018,8 +2035,11 @@ static void LayoutNowPlaying(int W, int H, int pad) {
     int y = top + cs + S(100);  // Titel + Künstler, dann etwas Luft bis zum Fortschritt
     int tl = pad + S(24), tr = W - pad - S(24);
     if (g.pst.active) g.hits.push_back({{tl, y - S(8), tr, y + S(14)}, HT::MProgress, 0});
-    if (g.eqOn) {  // Equalizer: oben rechts über dem Fortschrittsbalken; der Titel macht ihm Platz
+    if (g.pst.active)  // links über dem Fortschrittsbalken: Song bearbeiten
+        g.hits.push_back({{tl, y - S(40), tl + S(40), y - S(14)}, HT::NpEdit, 0});
+    if (g.eqOn)  // rechts: Equalizer
         g.hits.push_back({{tr - S(40), y - S(40), tr, y - S(14)}, HT::EqBtn, 0});
+    if (g.pst.active || g.eqOn) {  // der Titel macht den Knöpfen Platz
         sNpL += S(40);
         sNpR -= S(40);
     }
@@ -2036,9 +2056,10 @@ static void LayoutNowPlaying(int W, int H, int pad) {
     if (g.pst.active)  // Herz direkt neben Zufall / Wiederholen
         g.hits.push_back({{tr + S(4) - S(86), y + (b - S(40)) / 2, tr + S(4) - S(46), y + (b + S(40)) / 2}, HT::FavBtn, 0});
     y += b + S(16);
-    if (H - S(18) - y > S(70)) g.hits.push_back({{pad, y, W - pad, H - S(18)}, HT::NpLyrics, 0});
-    if (g.pst.active && H - S(18) - y > S(70))  // Stift unten rechts: Songtext bearbeiten
-        g.hits.push_back({{W - pad - S(36), H - S(54), W - pad, H - S(18)}, HT::LrcEdit, 0});
+    int side = g.lrcOn ? S(32) : 0;  // Platz für den LRC-Knopf, links genauso: der Text bleibt mittig
+    if (H - S(18) - y > S(70)) g.hits.push_back({{pad + side, y, W - pad - side, H - S(18)}, HT::NpLyrics, 0});
+    if (g.lrcOn && g.pst.active && H - S(18) - y > S(70))  // Stift unten rechts: Songtext bearbeiten
+        g.hits.push_back({{W - pad - S(40), H - S(66), W - pad, H - S(18)}, HT::LrcEdit, 0});
     g.contentH = 0;
     if (g.npDrop > 0)  // beim Einklappen alles nach unten schieben
         for (size_t i = first; i < g.hits.size(); i++) OffsetRect(&g.hits[i].rc, 0, (int)g.npDrop);
@@ -2144,6 +2165,10 @@ static void LayoutMusicList(int W, int pad, int y0) {
     if (!items.empty()) {
         g.hits.push_back({{pad, y, pad + cw, y + S(44)}, HT::MPlayAll, g.curPlaylist});
         y += S(54);
+        if (g.suggestOn && g.curPlaylist >= 0) {
+            g.hits.push_back({{pad, y, pad + cw, y + S(44)}, HT::PlSuggest, g.curPlaylist});
+            y += S(54);
+        }
     }
     for (int p = 0; p < (int)items.size(); p++) {
         g.hits.push_back({{pad, y, pad + cw, y + rowH}, HT::MRow, items[p], g.curPlaylist, p});
@@ -2382,7 +2407,7 @@ static void AddFound(int i) {  // Vorschlag oder Suchtreffer laden
     if (i < 0 || i >= (int)list.size() || list[i].added) return;
     if (!Music_ToolAvailable()) { NeedTool(); return; }
     auto& s = list[i];
-    if (s.url.empty()) Music_AddSearch(s.artist, s.title, s.seconds, L"");
+    if (s.url.empty()) Music_AddSearch(s.artist, s.title, s.seconds, !g.showSearch && g.suggestAddPl ? g.suggestFrom : std::wstring());
     else Music_AddUrl(s.url);
     s.added = true;
 }
@@ -2542,6 +2567,10 @@ static void Layout() {
         if (!g.showSearch) g.hits.push_back({{W - pad - S(116), y, W - pad, y + S(32)}, HT::SuggestReload, 0});
         g.hits.push_back({{W - pad - S(238), y, W - pad - S(124), y + S(32)}, HT::SuggestCovers, 0});
         y += S(42);
+        if (!g.showSearch && !g.suggestFrom.empty()) {
+            g.hits.push_back({{pad, y, pad + cw, y + S(32)}, HT::SuggestToPl, 0});
+            y += S(42);
+        }
         if (SuggestBusy() || SuggestList().empty()) g.hits.push_back({{pad, y, pad + cw, y + S(60)}, HT::SuggestInfo, 0});
         else
             for (int i = 0; i < (int)SuggestList().size(); i++, y += rh + S(4)) {
@@ -2728,7 +2757,7 @@ static std::wstring HeaderTitle() {
     if (g.view == View::Timer) return L"Timer";
     if (g.view == View::Todo) return L"To-do";
     if (g.view == View::Tutorial) return L"Tutorial";
-    if (g.view == View::Suggest) return g.showSearch ? L"Suchtreffer" : L"Vorschläge";
+    if (g.view == View::Suggest) return g.showSearch ? L"Suchtreffer" : g.suggestFrom.empty() ? std::wstring(L"Vorschläge") : L"Passend zu " + g.suggestFrom;
     if (g.view == View::NowPlaying) return L"Läuft gerade";
     return L"Apps";
 }
@@ -2761,7 +2790,7 @@ static bool IsHeaderHit(HT t) { return t == HT::Back || t == HT::NavBar || t == 
                                        t == HT::Logo || t == HT::Wifi || t == HT::Battery || t == HT::BarVol || t == HT::VolIcon || t == HT::TitleBtn || t == HT::SortBtn || t == HT::CalNav || t == HT::StorageRefresh || t == HT::ChatNew ||
                                      t == HT::MediaPrev || t == HT::MediaPlay || t == HT::MediaNext || t == HT::MediaPhone ||
                                      t == HT::MusicOpen || t == HT::PlayMode || t == HT::MProgress || t == HT::MusicManage || t == HT::MSize ||
-                                     t == HT::NpCover || t == HT::NpLyrics || t == HT::LrcEdit || t == HT::EqBtn || t == HT::BarCover || t == HT::LibTab || t == HT::FavBtn || t == HT::TutorialOpen; }
+                                     t == HT::NpCover || t == HT::NpLyrics || t == HT::LrcEdit || t == HT::EqBtn || t == HT::NpEdit || t == HT::BarCover || t == HT::LibTab || t == HT::FavBtn || t == HT::TutorialOpen; }
 static int ContentBottom() { return !HasMusicBar() ? g.h : g.h - S(18) - S(kBarH) - S(8); }
 static bool OrdnerPage() { return (g.view == View::Settings && g.setTab == 1) || g.view == View::MusicSettings; }  // zweigeteilte Seiten (Ordner, Musik)
 
@@ -3707,10 +3736,10 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         break;
     case HT::PlugCard: {  // Erweiterung: Beschreibung, Lizenz, Stand
         {
-            static const wchar_t* names[] = {L"WizTree – Speicherbelegung", L"Claude – KI-Chat", L"Musik-Sync – Musik aufs Handy", L"Timer", L"Songvorschläge", L"Kalender", L"To-do-Liste", L"Equalizer"};
-            static const wchar_t* icons[] = {L"", L"", L"", L"", L"", L"", L""};
-            static const COLORREF colors[] = {RGB(90, 140, 90), RGB(0, 0, 0), RGB(66, 120, 214), RGB(224, 138, 60), RGB(150, 100, 220), RGB(220, 80, 90), RGB(60, 170, 120)};
-            if (h.idx >= 0 && h.idx <= 7) {
+            static const wchar_t* names[] = {L"WizTree – Speicherbelegung", L"Claude – KI-Chat", L"Musik-Sync – Musik aufs Handy", L"Timer", L"Songvorschläge", L"Kalender", L"To-do-Liste", L"Equalizer", L"Songtext-Editor"};
+            static const wchar_t* icons[] = {L"", L"", L"", L"", L"", L"", L"", L"\uE9E9", L"\uE70F"};
+            static const COLORREF colors[] = {RGB(90, 140, 90), RGB(0, 0, 0), RGB(66, 120, 214), RGB(224, 138, 60), RGB(150, 100, 220), RGB(220, 80, 90), RGB(60, 170, 120), RGB(40, 150, 170), RGB(190, 90, 150)};
+            if (h.idx >= 0 && h.idx <= 8) {
                 bool open = (g.plugOpen & (1u << h.idx)) != 0;
                 RECT chev = {h.rc.right - S(48), h.rc.top, h.rc.right - S(14), h.rc.top + S(72)};
                 if (!open) {
@@ -3746,6 +3775,19 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
                  {h.rc.left + S(18), h.rc.top + S(96), h.rc.right - S(18), h.rc.top + S(116)}, g.fSmall, cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             Text(dc, g.claudeOn ? L"Hinzugefügt" : L"Nicht hinzugefügt", {h.rc.left + S(18), h.rc.bottom - S(50), h.rc.right - S(340), h.rc.bottom - S(14)}, g.fSmall,
                  g.claudeOn ? RGB(110, 210, 140) : cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            break;
+        }
+        if (h.idx == 8) {  // Songtext-Editor
+            FillRound(dc, h.rc, S(18), cCard);
+            RECT ic = {h.rc.left + S(18), h.rc.top + S(18), h.rc.left + S(18) + S(44), h.rc.top + S(18) + S(44)};
+            FillRound(dc, ic, S(12), RGB(190, 90, 150));
+            Text(dc, L"\uE70F", ic, g.fGlyphL, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            int tx = ic.right + S(14);
+            Text(dc, L"Songtext-Editor", {tx, h.rc.top + S(16), h.rc.right - S(18), h.rc.top + S(40)}, g.fHead, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            Text(dc, L"Texte schreiben und mit F8 synchronisieren (LRC).", {tx, h.rc.top + S(40), h.rc.right - S(18), h.rc.top + S(60)}, g.fSmall, cDim,
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            Text(dc, g.lrcOn ? L"Hinzugefügt" : L"Nicht hinzugefügt", {h.rc.left + S(18), h.rc.bottom - S(50), h.rc.right - S(340), h.rc.bottom - S(14)}, g.fSmall,
+                 g.lrcOn ? RGB(110, 210, 140) : cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             break;
         }
         if (h.idx == 7) {  // Equalizer
@@ -3874,9 +3916,14 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
             }
             break;
         }
+        if (h.idx == 28 || h.idx == 29) {  // Songtext-Editor
+            FillRound(dc, h.rc, S(10), h.idx == 29 ? (hot ? RGB(200, 60, 60) : cSearch) : hot ? RGB(120, 180, 255) : cAccent);
+            Text(dc, h.idx == 29 ? L"Entfernen" : g.lrcOn ? L"Öffnen" : L"Hinzufügen", h.rc, g.fHead, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            break;
+        }
         if (h.idx == 26 || h.idx == 27) {  // Equalizer
             FillRound(dc, h.rc, S(10), h.idx == 27 ? (hot ? RGB(200, 60, 60) : cSearch) : hot ? RGB(120, 180, 255) : cAccent);
-            Text(dc, h.idx == 27 ? L"Entfernen" : g.eqOn ? L"Klang wählen" : L"Hinzufügen", h.rc, g.fHead, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            Text(dc, h.idx == 27 ? L"Entfernen" : g.eqOn ? L"Regler öffnen" : L"Hinzufügen", h.rc, g.fHead, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             break;
         }
         if (h.idx >= 16 && h.idx <= 19) {  // Kalender, To-do-Liste
@@ -4285,7 +4332,7 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         break;
     case HT::MSort:
         FillRound(dc, h.rc, S(22), hot ? cCardHot : cCard);
-        Text(dc, g.sortPlays ? L"Meistgespielt" : L"Nach Titel", h.rc, g.fText, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, g.sortMode == 2 ? L"Neueste zuerst" : g.sortMode == 1 ? L"Meistgespielt" : L"Nach Titel", h.rc, g.fText, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
     case HT::MPlayAll: {
         FillRound(dc, h.rc, S(22), hot ? RGB(120, 180, 255) : cAccent);
@@ -4458,9 +4505,24 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         Text(dc, g.pst.dur > 0 ? FmtTime(g.pst.dur) : std::wstring(L"–"), tr, g.fSmall, cDim, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         break;
     }
+    case HT::NpEdit:
+        FillRound(dc, h.rc, S(13), hot ? cCardHot : cCard);
+        Text(dc, L"\uE712", h.rc, g.fGlyph, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        break;
     case HT::EqBtn:
-        FillRound(dc, h.rc, S(13), g.eqPreset ? cAccent : hot ? cCardHot : cCard);
+        FillRound(dc, h.rc, S(13), g.eqDb != eqwin::Gains{} ? cAccent : hot ? cCardHot : cCard);
         Text(dc, L"EQ", h.rc, g.fSmall, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        break;
+    case HT::SuggestToPl:
+        FillRound(dc, h.rc, S(16), g.suggestAddPl ? cAccent : hot ? cCardHot : cCard);
+        Text(dc, g.suggestAddPl ? L"Geladene Songs in die Playlist: an" : L"Geladene Songs in die Playlist: aus", h.rc, g.fSmall, cText,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        break;
+    case HT::PlSuggest:
+        FillRound(dc, h.rc, S(14), hot ? cCardHot : cCard);
+        Text(dc, L"\uE734", {h.rc.left + S(8), h.rc.top, h.rc.left + S(44), h.rc.bottom}, g.fGlyph, RGB(180, 140, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, L"Ähnliche Songs finden", {h.rc.left + S(50), h.rc.top, h.rc.right - S(40), h.rc.bottom}, g.fHead, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        Text(dc, L"›", {h.rc.right - S(36), h.rc.top, h.rc.right - S(10), h.rc.bottom}, g.fTitle, cDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
     case HT::SuggestOpen:
         FillRound(dc, h.rc, S(14), hot ? cCardHot : cCard);
@@ -4468,9 +4530,10 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         Text(dc, L"Songvorschläge", {h.rc.left + S(50), h.rc.top, h.rc.right - S(40), h.rc.bottom}, g.fHead, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         Text(dc, L"›", {h.rc.right - S(36), h.rc.top, h.rc.right - S(10), h.rc.bottom}, g.fTitle, cDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
-    case HT::LrcEdit:
-        FillRound(dc, h.rc, S(18), hot ? cCardHot : cCard);
-        Text(dc, L"\uE70F", h.rc, g.fGlyph, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    case HT::LrcEdit:  // Stift, darunter "LRC"
+        FillRound(dc, h.rc, S(14), hot ? cCardHot : cCard);
+        Text(dc, L"\uE70F", {h.rc.left, h.rc.top + S(5), h.rc.right, h.rc.top + S(25)}, g.fGlyph, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, L"LRC", {h.rc.left, h.rc.top + S(25), h.rc.right, h.rc.bottom - S(5)}, g.fSmall, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
     case HT::NpLyrics: {
         g.lyrRects.clear();
@@ -5498,6 +5561,7 @@ static void PushLayer(bool content) {
         UpdateLayeredWindow(g.hwnd, nullptr, &dst, &sz, g.memDC, &src, 0, &bf, ULW_ALPHA);
     else
         UpdateLayeredWindow(g.hwnd, nullptr, &dst, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
+    if (g.open) lrced::Follow(g.curX, g.y, g.h, g.xShown, g.xHidden);
 }
 
 static void UpdateChatWindow() {
@@ -5833,6 +5897,7 @@ static void FinishClose() {
     g.resume = {GetTickCount64(), g.view == View::SongEdit ? View::Music : g.view, g.curFolder, g.scroll, g.scrollR, g.libTab, g.setTab, g.curPlaylist,
                 g.npFolder, g.npReturn, g.query};
     ShowWindow(g.hwnd, SW_HIDE);
+    lrced::Hide();  // bleibt offen, nur unsichtbar
     StopScrollAnim();
     ClearTextCache();  // Arbeitsspeicher frei, solange zu
     Chat_Hide();
@@ -6140,7 +6205,7 @@ static void StartSuggest() {
     Music_PlayPreview(L"");
     g.previewing = -1;
     g.suggestBusy = g.suggestDone = true;
-    Music_Suggest();
+    Music_Suggest(g.suggestIds);
 }
 // Seite der Navigationsleiste öffnen
 static void GoToPage(int p) {
@@ -6536,15 +6601,33 @@ static void CalendarSyncClick() {
     StartIcal();
     Refresh();
 }
-static void EqMenu() {
-    HMENU m = CreatePopupMenu();
-    for (int i = 0; i < Eq_Count(); i++) AppendMenuW(m, MF_STRING | (i == g.eqPreset ? MF_CHECKED : 0), i + 1, Eq_Name(i));
-    int cmd = TrackMenu(m);
-    if (!cmd) return;
-    g.eqPreset = cmd - 1;
-    IniSet(L"Erweiterungen", L"EqVoreinstellung", std::to_wstring(g.eqPreset).c_str());
-    Player_SetEq(g.eqOn, g.eqPreset);
+static void OpenEqualizer() {
+    g.menuOpen = true;  // die Leiste bleibt offen, solange das Fenster da ist
+    eqwin::Run(g.hwnd, g.eqDb, g.tint, [](const eqwin::Gains& db) {
+        g.eqDb = db;
+        Player_SetEq(g.eqOn, g.eqDb.data());
+    });
+    g.menuOpen = false;
+    std::wstring v;
+    for (int x : g.eqDb) v += (v.empty() ? L"" : L",") + std::to_wstring(x);
+    IniSet(L"Erweiterungen", L"EqWerte", v.c_str());
+    SetForegroundWindow(g.hwnd);
     Refresh();
+}
+static void OpenLrcEditor() {
+    std::wstring id = g.pst.songId;
+    int i = Music_Find(id);
+    if (i < 0) return;
+    std::wstring title = Music_Songs()[i].title, text = Music_ReadLyrics(id);
+    int seconds = Music_Songs()[i].duration;
+    if (text.empty() && g.lyrId == id)  // noch keine Datei: mit dem angezeigten Text anfangen
+        for (auto& l : g.lyr) text += l.text + L"\n";
+    lrced::Open(g.hwnd, id, title, seconds, text, g.tint, g.fLyric, [](const std::wstring& song) {
+        if (g.lyrId == song) g.lyrId.clear();  // neu einlesen
+        if (g.open && !g.closing) Refresh();
+    });
+    lrced::Follow(g.curX, g.y, g.h, g.xShown, g.xHidden);
+    if (lrced::g_ed) SetForegroundWindow(lrced::g_ed->wnd), SetFocus(lrced::g_ed->edit);
 }
 // Update gefunden: einmal je Version anbieten, mit den Neuerungen; true, wenn gerade ein Fenster gezeigt wurde
 static bool OfferUpdate() {
@@ -8146,27 +8229,39 @@ static void Activate(int hitIdx, bool right) {
     case HT::NpCover:   // großes Cover: zurück
         LeaveNowPlaying();
         break;
+    case HT::NpEdit:
+        OpenSongEdit(Music_Find(g.pst.songId));
+        break;
     case HT::EqBtn:
-        EqMenu();
+        OpenEqualizer();
         break;
     case HT::SuggestOpen:
+        if (!g.suggestFrom.empty() && !g.suggestBusy) {  // zurück zu den Vorschlägen aus der ganzen Bibliothek
+            g.suggestFrom.clear();
+            g.suggestIds.clear();
+            g.suggestions.clear();
+            g.suggestDone = false;
+        }
         GoToPage(6);
         break;
-    case HT::LrcEdit: {
-        std::wstring id = g.pst.songId;
-        int i = Music_Find(id);
-        if (i < 0) break;
-        std::wstring title = Music_Songs()[i].title, text = Music_ReadLyrics(id);
-        if (text.empty() && g.lyrId == id)  // noch keine Datei: mit dem angezeigten Text anfangen
-            for (auto& l : g.lyr) text += l.text + L"\n";
-        g.menuOpen = true;  // die Leiste bleibt offen, solange der Editor da ist
-        bool saved = lrced::Run(g.hwnd, id, title, text);
-        g.menuOpen = false;
-        SetForegroundWindow(g.hwnd);
-        if (saved) g.lyrId.clear();  // neu einlesen
-        Refresh();
+    case HT::SuggestToPl:
+        g.suggestAddPl = !g.suggestAddPl;
+        IniSet(L"Erweiterungen", L"VorschlagInPlaylist", g.suggestAddPl ? L"1" : L"0");
+        Render();
+        break;
+    case HT::PlSuggest: {
+        if (h.idx < 0 || h.idx >= (int)Music_Playlists().size()) break;
+        if (g.suggestBusy) { MessageBeep(MB_ICONHAND); break; }  // erst die laufende Suche abwarten
+        g.suggestFrom = Music_Playlists()[h.idx].name;
+        g.suggestIds = Music_Playlists()[h.idx].ids;
+        g.suggestions.clear();
+        g.suggestDone = false;
+        GoToPage(6);
         break;
     }
+    case HT::LrcEdit:
+        OpenLrcEditor();
+        break;
     case HT::NpLyrics:  // Zeile anklicken -> dorthin spulen
         for (auto& lr : g.lyrRects)
             if (PtInRect(&lr.first, g.mousePt) && g.pst.dur > 0) {
@@ -8226,8 +8321,8 @@ static void Activate(int hitIdx, bool right) {
         Render();
         break;
     case HT::MSort:
-        g.sortPlays = !g.sortPlays;
-        IniSet(L"Musik", L"NachWiedergaben", g.sortPlays ? L"1" : L"0");
+        g.sortMode = (g.sortMode + 1) % 3;
+        IniSet(L"Musik", L"Sortierung", std::to_wstring(g.sortMode).c_str());
         BuildMusic();
         Refresh();
         break;
@@ -8542,10 +8637,22 @@ static void Activate(int hitIdx, bool right) {
             break;
         }
         if (h.idx == 26 || h.idx == 27) {  // Equalizer hinzufügen / Klang wählen / entfernen
-            if (h.idx == 26 && g.eqOn) { EqMenu(); break; }
+            if (h.idx == 26 && g.eqOn) { OpenEqualizer(); break; }
             g.eqOn = h.idx == 26;
             IniSet(L"Erweiterungen", L"Equalizer", g.eqOn ? L"1" : L"0");
-            Player_SetEq(g.eqOn, g.eqPreset);
+            Player_SetEq(g.eqOn, g.eqDb.data());
+            Refresh();
+            break;
+        }
+        if (h.idx == 28 || h.idx == 29) {  // Songtext-Editor hinzufügen / öffnen / entfernen
+            if (h.idx == 28 && g.lrcOn) {
+                if (Player_State().active) { g.pst = Player_State(); OpenLrcEditor(); }
+                else Message(L"Starte zuerst einen Song, dann öffnet sich der Editor dafür.");
+                break;
+            }
+            g.lrcOn = h.idx == 28;
+            if (!g.lrcOn && lrced::g_ed) SendMessageW(lrced::g_ed->wnd, WM_CLOSE, 0, 0);
+            IniSet(L"Erweiterungen", L"SongtextEditor", g.lrcOn ? L"1" : L"0");
             Refresh();
             break;
         }
@@ -9147,6 +9254,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (OfferUpdate()) return 0;
             POINT pt;
             GetCursorPos(&pt);
+            if (lrced::Contains(pt)) return 0;  // im Songtext-Editor arbeitet man links neben der Leiste
             int zone = g.monLeft + g.monW * g.killZone / 100;
             SHORT keys = GetAsyncKeyState(VK_LBUTTON);
             bool down = (keys & 0x8000) != 0, clicked = (down && !g.mouseWasDown) || (!down && (keys & 1) && !g.mouseWasDown);

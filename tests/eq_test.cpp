@@ -16,7 +16,9 @@
 // Lautstärke eines Sinus nach dem Filter, im Verhältnis zu "Flat" (dB)
 static double Response(int preset, double freq) {
     auto level = [&](int p) {
-        eq::g_preset = p;
+        int db[eq::kBands];
+        for (int i = 0; i < eq::kBands; i++) db[i] = (int)eq::kPresets[p].db[i];
+        eq::Set(db);
         eq::Filter f;
         std::vector<float> in(eq::kRate * 2);
         std::vector<short> out(in.size());
@@ -40,7 +42,8 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 1) {
         namespace wmp = winrt::Windows::Media::Playback;
         winrt::init_apartment();
-        eq::g_preset = bass;
+        int db[eq::kBands] = {6, 4, 2, 0, 0, 0, 0, 0};
+        eq::Set(db);
         wmp::MediaPlayer p;
         p.Volume(0);
         p.Source(eq::Source(argv[1], 180));

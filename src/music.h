@@ -113,7 +113,7 @@ void Music_AddSearch(const std::wstring& artist, const std::wstring& name, int s
 int Music_ImportCsv(const std::wstring& file, int& downloads);
 // ---- Vorschläge (Deezer): ähnliche Künstler zu den meistgehörten; Ergebnis als MUSIC_SUGGEST (lParam = std::vector<Suggestion>*, Empfänger löscht)
 struct Suggestion { std::wstring artist, title, preview; int seconds = 0; bool added = false; std::wstring url; std::wstring cover; };  // cover: Albumbild der Hörprobe (lokale Datei)  // url: YouTube-Treffer
-void Music_Suggest();
+void Music_Suggest(const std::vector<std::wstring>& fromIds = {});  // nur aus diesen Songs (Playlist); leer = alle
 bool Music_PreviewActive();                               // läuft gerade eine Hörprobe?
 std::string Net_Get(const std::wstring& url);             // einfacher HTTPS-Abruf (blockiert)
 void Music_Search(const std::wstring& query);             // YouTube durchsuchen (braucht yt-dlp)
@@ -148,10 +148,8 @@ void Player_Stop();
 void Player_SetVolume(double v);  // 0..1
 void Player_SetModes(bool shuffle, int repeat);  // Zufall; Wiederholen: 0 aus, 1 Song, 2 Playlist
 void Player_SetDuck(double f);    // zusätzlicher Faktor, solange andere Medien laufen
-// Equalizer (Erweiterung): Voreinstellung 0 = Flat; wirkt sofort auf den laufenden Song
-void Player_SetEq(bool on, int preset);
-int Eq_Count();
-const wchar_t* Eq_Name(int preset);
+// Equalizer (Erweiterung): acht Regler in dB; wirkt sofort auf den laufenden Song
+void Player_SetEq(bool on, const int* db8);
 bool Music_OtherMediaPlaying();   // Browser/Video-Player gibt gerade Ton aus
 void Net_Status(int& kind, int& bars, bool& internet, std::wstring& name);  // für die Kopfzeile
 PlayerState Player_State();

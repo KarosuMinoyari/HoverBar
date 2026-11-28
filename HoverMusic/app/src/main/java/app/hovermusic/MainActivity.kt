@@ -117,7 +117,7 @@ private fun App(vm: MusicViewModel) {
         if (!hasFolder) {
             SetupScreen(vm, onPick = { picker.launch(null) })
         } else {
-            LibraryScreen(vm, onOpenNow = { vm.showNow.value = true }, onSettings = { showSettings = true }, onPickFolder = { picker.launch(null) }, onSuggest = { showSuggest = true })
+            LibraryScreen(vm, onOpenNow = { vm.showNow.value = true }, onSettings = { showSettings = true }, onPickFolder = { picker.launch(null) }, onSuggest = { Suggestions.openFor(it); showSuggest = true })
             if (showSuggest) SuggestScreen(vm, onClose = { showSuggest = false })
             AnimatedVisibility(
                 visible = showNow,

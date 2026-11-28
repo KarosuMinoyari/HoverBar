@@ -47,7 +47,7 @@ object Downloader {
     fun pickByDuration(hits: List<Found>, seconds: Int): Found? =
         if (seconds <= 0) hits.firstOrNull() else hits.firstOrNull { it.seconds > 0 && kotlin.math.abs(it.seconds - seconds) <= 5 }
 
-    fun downloadMatch(ctx: Context, idea: Idea) {
+    fun downloadMatch(ctx: Context, idea: Idea, playlist: String? = null) {
         val app = ctx.applicationContext
         if (idea.preview in matched.value) return
         matched.value = matched.value + (idea.preview to "")
@@ -69,7 +69,7 @@ object Downloader {
             if (f == null) matched.value = matched.value - idea.preview
             else {
                 matched.value = matched.value + (idea.preview to f.id)
-                download(app, "https://youtu.be/${f.id}", toast = true)
+                download(app, "https://youtu.be/${f.id}", toast = true, playlist = playlist)
             }
         }
     }
@@ -146,6 +146,20 @@ object Downloader {
         }
     }
 
+    private fun info(ctx: Context, video: String) = File(dir(ctx), "${video.removePrefix("yt:")}.info.json")
+
+    /** Vormerken, in welche Playlist ein Download gehört (null = erledigt). Steht in der info.json des Songs. */
+    fun setPlaylist(ctx: Context, video: String, playlist: String?) {
+        runCatching {
+            val o = JSONObject(info(ctx, video).readText())
+            if (playlist == null) o.remove("hm_playlist") else o.put("hm_playlist", playlist)
+            info(ctx, video).writeText(o.toString())
+        }
+    }
+
+    fun playlistOf(ctx: Context, id: String): String? =
+        runCatching { JSONObject(info(ctx, id).readText()).optString("hm_playlist") }.getOrNull()?.takeIf { it.isNotEmpty() }
+
     private fun init(ctx: Context, update: Boolean) {
         if (!ready) {
             YoutubeDL.getInstance().init(ctx)
@@ -180,7 +194,7 @@ object Downloader {
         if (toast) Handler(Looper.getMainLooper()).post { Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show() }
     }
 
-    fun download(ctx: Context, sharedText: String, toast: Boolean = false) {
+    fun download(ctx: Context, sharedText: String, toast: Boolean = false, playlist: String? = null) {
         val app = ctx.applicationContext
         val url = youtubeUrl(sharedText)
         if (url == null) {
@@ -213,6 +227,7 @@ object Downloader {
                         }
                     }
                     mark(1f)
+                    if (playlist != null && video != null) setPlaylist(app, video, playlist)
                     finished.value++
                     say(app, "Song gespeichert.", toast)
                 } catch (e: Throwable) {
