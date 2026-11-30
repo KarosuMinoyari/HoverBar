@@ -49,6 +49,7 @@ static HWND g_notify = nullptr;
 static std::vector<Song> g_songs;
 static std::vector<std::wstring> g_listIds;  // Warteschlange des Players
 static bool OrganizeSongs();                 // Sync-Ordner: ein Ordner je Song
+static void ConvertM4aSongs();               // M4A in MP3, damit man sie schneiden kann
 static std::wstring BaseNameOf(const std::wstring& p);
 static bool DirectlyIn(const std::wstring& file, const std::wstring& dir);
 static std::wstring LibraryFile();
@@ -530,6 +531,9 @@ bool Music_Trim(const std::wstring& id, double from, double to, bool keepInside)
     size_t keep = keepInside ? b - a : fr.size() - (b - a);
     if (keep < 10) return false;  // fast nichts übrig
     CreateDirectoryW((DataDir() + L"\\undo").c_str(), nullptr);
+    // vor dem ersten Schnitt das Original daneben legen; eine vorhandene Kopie bleibt unberührt
+    std::wstring orig = OriginalPath(g_songs[i].file);
+    if (!CopyFileW(g_songs[i].file.c_str(), orig.c_str(), TRUE) && GetLastError() != ERROR_FILE_EXISTS) return false;
     if (!CopyFileW(g_songs[i].file.c_str(), UndoFile(id, Music_UndoCount(id) + 1).c_str(), FALSE)) return false;
     std::vector<BYTE> out(d.begin(), d.begin() + audio);  // ID3-Tag (Titel, Cover) bleibt
     for (size_t k = 0; k < fr.size(); k++) {
@@ -598,6 +602,7 @@ void Music_Init(HWND notify) {
         }
     }
     if (OrganizeSongs()) Music_Save();
+    ConvertM4aSongs();
 }
 
 std::vector<Song>& Music_Songs() { return g_songs; }
@@ -651,6 +656,7 @@ void Music_Delete(const std::wstring& id) {
     PlayerState ps = Player_State();
     if (ps.active && ps.songId == id) Player_Stop();
     DeleteFileW(g_songs[i].file.c_str());
+    DeleteFileW(OriginalPath(g_songs[i].file).c_str());
     if (InOwnFolder(g_songs[i].file)) {  // Songtext und Cover-Kopie gehören nur zu diesem Song; ein leerer Ordner verschwindet
         std::wstring dir = g_songs[i].file.substr(0, g_songs[i].file.find_last_of(L'\\'));
         DeleteFileW(LrcPath(g_songs[i].file).c_str());
@@ -942,6 +948,32 @@ static DWORD WINAPI JobThread(LPVOID) {
             continue;
         }
         UpdateJob(idx, 1, 0);
+        if (!job.convertFile.empty()) {  // M4A -> MP3; die M4A wird vorher unter %APPDATA%\HoverBar\m4a-original gesichert
+            std::wstring base = job.convertFile.substr(0, job.convertFile.find_last_of(L'.'));
+            Song s;
+            s.id = job.repairId;
+            s.artist = job.artist;
+            s.title = job.name;
+            s.cover = job.cover;
+            s.repair = true;
+            s.file = base + L".mp3";
+            for (int n = 2; GetFileAttributesW(s.file.c_str()) != INVALID_FILE_ATTRIBUTES; n++) s.file = base + L" (" + std::to_wstring(n) + L").mp3";
+            std::wstring keep = DataDir() + L"\\m4a-original";
+            CreateDirectoryW(keep.c_str(), nullptr);
+            keep += L"\\" + job.repairId + L".m4a";
+            UpdateJob(idx, 2, 0);
+            bool saved = CopyFileW(job.convertFile.c_str(), keep.c_str(), TRUE) || GetLastError() == ERROR_FILE_EXISTS;
+            if (!saved || !ConvertToMp3(job.convertFile, s.file, idx)) {
+                UpdateJob(idx, -1, -1, L"", L"Umwandeln in MP3 fehlgeschlagen");
+                LogMusicError(job.convertFile, L"M4A nach MP3 fehlgeschlagen");
+                continue;
+            }
+            WriteId3(s);
+            UpdateJob(idx, 4, 100);
+            auto* song = new Song(s);
+            if (!PostMessageW(g_notify, WM_APP_MUSIC, MUSIC_SONG, (LPARAM)song)) delete song;
+            continue;
+        }
         if (job.seconds > 0 && url.rfind(L"ytsearch", 0) == 0) {  // nur ein Video nehmen, das höchstens 5 s abweicht
             SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
             std::string found = PickByDuration(RunCapture(L"\"" + ToolPath() + L"\" --no-warnings --flat-playlist --print \"%(id)s %(duration)s\" \"ytsearch10:" +
@@ -2002,6 +2034,7 @@ static bool OrganizeSongs() {
             if (made) RemoveDirectoryW(dir.c_str());
             continue;
         }
+        MoveFileExW(OriginalPath(s.file).c_str(), OriginalPath(target).c_str(), 0);
         s.file = target;
         MoveFileExW(lyrics.c_str(), LrcPath(target).c_str(), 0);  // ohne Songtext schlägt das einfach fehl
         moved = true;
@@ -2114,6 +2147,25 @@ static bool IsSilentFile(const std::wstring& file) {
 }
 
 // Solche Songs über ihren YouTube-Link neu laden (die Download-Warteschlange weicht dann auf eine andere Tonspur aus)
+static void ConvertM4aSongs() {
+    static std::set<std::wstring> queued;  // je Programmlauf nur ein Versuch
+    MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    for (auto& s : g_songs) {
+        if (_wcsicmp(PathFindExtensionW(s.file.c_str()), L".m4a") || GetFileAttributesW(s.file.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        if (queued.count(s.id) || IsSilentFile(s.file)) continue;  // unlesbare lädt RepairSilentSongs neu
+        queued.insert(s.id);
+        DownloadJob j;
+        j.convertFile = s.file;
+        j.repairId = s.id;
+        j.artist = s.artist;
+        j.name = s.title;
+        j.cover = s.cover;
+        j.title = s.artist.empty() ? s.title : s.artist + L" – " + s.title;
+        QueueJob(j);
+    }
+    MFShutdown();
+}
+
 static void RepairSilentSongs() {
     static std::set<std::wstring> checked;  // je Programmlauf nur einmal prüfen und versuchen
     if (!Music_ToolAvailable()) return;
@@ -2146,6 +2198,7 @@ int Music_ImportFolder() {
             std::wstring file = dir + L"\\" + fd.cFileName, base = fd.cFileName;
             if (std::any_of(g_songs.begin(), g_songs.end(), [&](const Song& s) { return _wcsicmp(s.file.c_str(), file.c_str()) == 0; })) continue;
             base.erase(base.find_last_of(L'.'));
+            if (std::any_of(g_songs.begin(), g_songs.end(), [&](const Song& s) { return _wcsicmp(OriginalPath(s.file).c_str(), file.c_str()) == 0; })) continue;  // Original eines geschnittenen Songs
             Song s;
             s.id = NewId();
             s.file = file;
@@ -2174,6 +2227,7 @@ int Music_ImportFolder() {
     }
     if (added) Music_Save();
     RepairSilentSongs();
+    ConvertM4aSongs();
     return added;
 }
 
@@ -2317,7 +2371,7 @@ static DWORD WINAPI SyncThread(LPVOID p) {
             std::wstring name = BaseNameOf(file), dst = prm->dir + L"\\" + name;
             for (int n = 2; GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES; n++)
                 dst = prm->dir + L"\\" + name.substr(0, name.size() - 4) + L" (" + std::to_wstring(n) + L")" + PathFindExtensionW(name.c_str());
-            if (MoveFileExW(file.c_str(), dst.c_str(), MOVEFILE_COPY_ALLOWED)) { MoveLyricsAlong(file, dst); res->moved.push_back({s.first, dst}); }
+            if (MoveFileExW(file.c_str(), dst.c_str(), MOVEFILE_COPY_ALLOWED)) { MoveLyricsAlong(file, dst); MoveFileExW(OriginalPath(file).c_str(), OriginalPath(dst).c_str(), MOVEFILE_COPY_ALLOWED); res->moved.push_back({s.first, dst}); }
             else res->failed++;
         }
         SetSyncStatus(1, ++done, total, L"Verschiebe Songs …");
@@ -2427,6 +2481,37 @@ void Music_PlayPreview(const std::wstring& url) {
         g_preview.Play();
     } catch (...) {
     }
+}
+
+bool Music_PreviewCut(const std::wstring& id, double from, double to, bool keepInside) {
+    int i = Music_Find(id);
+    std::vector<BYTE> d;
+    if (i < 0 || !IsMp3(g_songs[i].file) || !ReadAll(g_songs[i].file, d)) return false;
+    size_t audio;
+    std::vector<std::pair<size_t, size_t>> fr;
+    double spf = ParseMp3(d, audio, fr);
+    if (spf <= 0 || fr.empty()) return false;
+    // dieselben Blockgrenzen wie beim echten Schnitt, damit es genau so klingt
+    size_t a = std::min(fr.size(), (size_t)std::max(0.0, from / spf + 0.5)), b = std::min(fr.size(), (size_t)std::max(0.0, to / spf + 0.5));
+    if (b <= a) return false;
+    size_t around = (size_t)(4.0 / spf);
+    std::vector<BYTE> out;
+    auto add = [&](size_t first, size_t last) {
+        for (size_t k = first; k < last; k++) out.insert(out.end(), d.begin() + fr[k].first, d.begin() + fr[k].first + fr[k].second);
+    };
+    if (keepInside) add(a, b);
+    else {
+        add(a > around ? a - around : 0, a);
+        add(b, std::min(fr.size(), b + around));
+    }
+    if (out.empty()) return false;
+    Music_PlayPreview(L"");
+    static std::wstring last;
+    if (!last.empty()) DeleteFileW(last.c_str());
+    last = TempDir() + L"\\schnittprobe_" + std::to_wstring(GetTickCount64()) + L".mp3";
+    if (!WriteAtomic(last, out.data(), out.size())) return false;
+    Music_PlayPreview(FileUri(last));
+    return true;
 }
 
 // ---------------------------------------------------------------- Songsuche (YouTube über yt-dlp)

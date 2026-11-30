@@ -14,8 +14,8 @@ android {
         applicationId = "app.hovermusic"
         minSdk = 26
         targetSdk = 34
-        versionCode = 21
-        versionName = "2.3.1"
+        versionCode = 22
+        versionName = "2.3.2"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }  // yt-dlp bringt Python mit
     }
 

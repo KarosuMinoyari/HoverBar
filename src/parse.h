@@ -77,6 +77,13 @@ inline std::wstring SongFolderName(const std::wstring& stem) {
     return n.empty() || n == L"Cover" || n == L"Songtexte" ? L"Song " + n : n;
 }
 // "…\Ordner\Datei.mp3": liegt die Datei in ihrem eigenen Ordner?
+// Kopie der ungeschnittenen Datei: "<Name> (Original).mp3" neben dem Song
+inline std::wstring OriginalPath(const std::wstring& file) {
+    size_t dot = file.find_last_of(L'.');
+    if (dot == std::wstring::npos) dot = file.size();
+    return file.substr(0, dot) + L" (Original)" + file.substr(dot);
+}
+
 inline bool InOwnFolder(const std::wstring& file) {
     size_t slash = file.find_last_of(L'\\'), dot = file.find_last_of(L'.');
     if (slash == std::wstring::npos || slash == 0 || dot == std::wstring::npos || dot < slash) return false;

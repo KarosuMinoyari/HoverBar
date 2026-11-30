@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** Wie im HoverBar-Player: jeder Klick schaltet weiter. */
 enum class PlayMode { Off, Shuffle, RepeatAll, RepeatOne }
@@ -157,6 +158,41 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             base == null -> Library(local, emptyList(), emptyList(), "")
             else -> base.copy(songs = base.songs + local, playlists = base.playlists.map { Playlist(it.name, it.songIds + pending[it.name].orEmpty()) })
         }
+        bakeCuts()
+    }
+
+    /** Schnitte der laufenden Wiedergabe: leer, wenn schon die geschnittene Datei läuft. */
+    val playingCuts = MutableStateFlow("")
+
+    private val cutDir get() = File(getApplication<Application>().filesDir, "cuts")
+    private val cutLock = Mutex()
+
+    /** Für Songs mit Schnitten eine geschnittene Kopie anlegen und nicht mehr gebrauchte löschen. */
+    private fun bakeCuts() {
+        val songs = library.value?.songs ?: return
+        val dir = cutDir
+        val cr = getApplication<Application>().contentResolver
+        viewModelScope.launch(Dispatchers.IO) {
+            cutLock.withLock {
+                val cut = songs.filter { it.cuts.isNotEmpty() }
+                val wanted = cut.map { Cuts.file(dir, it.id, it.cuts).name }
+                // ohne Dateizugriff (Zwischenspeicher beim Start) nichts löschen
+                if (songs.any { it.uri != null }) dir.listFiles()?.filter { it.name !in wanted }?.forEach { it.delete() }
+                for (s in cut) {
+                    val out = Cuts.file(dir, s.id, s.cuts)
+                    val uri = s.uri ?: continue
+                    if (out.exists() || !s.file.endsWith(".mp3", true)) continue
+                    runCatching {
+                        val data = cr.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
+                        val bytes = Cuts.mp3(data, s.cuts) ?: return@runCatching
+                        dir.mkdirs()
+                        val tmp = File(dir, out.name + ".tmp")
+                        tmp.writeBytes(bytes)
+                        tmp.renameTo(out)
+                    }
+                }
+            }
+        }
     }
 
     /** Wiedergaben vom PC plus die auf diesem Handy. */
@@ -271,6 +307,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onItem(id: String?) {
         currentId.value = id
+        playingCuts.value = controller?.currentMediaItem?.mediaMetadata?.extras?.getString("cuts").orEmpty()
         positionMs.value = 0
         durationMs.value = (id?.let { library.value?.byId?.get(it)?.durationSec } ?: 0) * 1000L
         lyrics.value = Lyrics.EMPTY
@@ -300,12 +337,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (playable.isEmpty()) return
         val start = playable.indexOfFirst { it.id == list.getOrNull(index)?.id }.coerceAtLeast(0)
         val items = playable.map { s ->
+            // geschnittene Kopie, falls fertig; sonst die Quelle und beim Abspielen überspringen
+            val baked = s.cuts.takeIf { it.isNotEmpty() }?.let { Cuts.file(cutDir, s.id, it) }?.takeIf { it.exists() }
             MediaItem.Builder()
                 .setMediaId(s.id)
-                .setUri(s.uri)
+                .setUri(baked?.let { Uri.fromFile(it) } ?: s.uri)
                 .setMediaMetadata(
                     MediaMetadata.Builder().setTitle(s.title).setArtist(s.artist).setArtworkUri(s.coverUri)
-                        .setExtras(Bundle().apply { putString("cuts", s.cuts) }).build(),
+                        .setExtras(Bundle().apply { putString("cuts", if (baked != null) "" else s.cuts) }).build(),
                 )
                 .build()
         }

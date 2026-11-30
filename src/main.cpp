@@ -28,10 +28,12 @@
 #include "games.h"
 #include "plugins.h"
 #include "chat.h"
+#include "discord.h"
 #include "update.h"
 #include "qrcode.h"
 #include "popup.h"
 #include "lrcedit.h"
+#include "cutwin.h"
 #include "eqwin.h"
 #include "parse.h"
 #include "fileio.h"
@@ -57,6 +59,7 @@ static std::mutex sCloudMu;
 static int sCloudState = 0;  // 0 nichts, 1 läuft, 2 fertig, 3 Fehler
 static std::wstring sCloudMsg;
 
+enum { WM_APP_DISCORD = WM_APP + 120 };
 enum { WM_APP_LIST = WM_APP + 1, WM_APP_ICON, WM_APP_DONE, WM_APP_SHOW };
 enum { WM_APP_SCROLLGO = WM_APP + 70, WM_APP_FAVICON };
 static LARGE_INTEGER sScrollStart = {};
@@ -226,7 +229,7 @@ struct AppFolder {
     int shown = 0;  // davon direkt in der Ordnerkarte sichtbar
 };
 
-enum class View { Folders, Folder, Search, Settings, Music, MusicList, SongEdit, MusicSettings, AllApps, Calendar, Storage, Chat, NowPlaying, Timer, Suggest, Todo, Tutorial };
+enum class View { Folders, Folder, Search, Settings, Music, MusicList, SongEdit, MusicSettings, AllApps, Calendar, Storage, Chat, NowPlaying, Timer, Suggest, Todo, Tutorial, Discord };
 enum class HT {
     None, Card, Slot, Mini, Cell, Back, Menu, Gear,
     // Einstellungen
@@ -237,7 +240,7 @@ enum class HT {
     // Musik
     MusicJob, MusicEmpty, MCard, MTile, MMore, MPlayAll, MRow, PlHead, PlUp, PlDown, PlDelete, PlDrop, PlSongRow,
     AllSongRow, AllSongAdd, AllSongEdit, MusicOpen, MProgress, EditCover, EditBtn, EditInfo, CoverPick, EditLabel, EditField,
-    MAlbum, VolIcon, MusicManage, MSize, MSort, GrabKeyBtn, MReload, TimerWheel, TimerShow, TimerBtn, CtlKeyBtn, ImportBtn, SuggestRow, SuggestAdd, SuggestInfo, SuggestReload, SuggestCovers, TodoRow, TodoDel, CalSync, TutorialOpen, TutCard, TutBtn, TutSetting, InfoLink, InfoText, LrcEdit, EqBtn, SuggestOpen, NpEdit, PlSuggest, SuggestToPl, YtSearch, PlugGroup
+    MAlbum, VolIcon, MusicManage, MSize, MSort, GrabKeyBtn, MReload, TimerWheel, TimerShow, TimerBtn, CtlKeyBtn, ImportBtn, SuggestRow, SuggestAdd, SuggestInfo, SuggestReload, SuggestCovers, TodoRow, TodoDel, CalSync, TutorialOpen, TutCard, TutBtn, TutSetting, InfoLink, InfoText, LrcEdit, EqBtn, SuggestOpen, NpEdit, PlSuggest, SuggestToPl, YtSearch, PlugGroup, DcCall, DcBtn, DcHead, DcNote, DcRead, DcReadAll, CallBar, PlManage
 };
 struct Hit {
     RECT rc;
@@ -546,6 +549,9 @@ struct State {
     std::vector<int> navOrder;                   // Reihenfolge der Symbole links
     int navDrag = -1, navDragY = 0;
     bool navMoved = false;
+    bool discordOn = false;                       // Erweiterung "Discord"
+    int startDesk = 0, startApp = 1;              // Startseite (Seite der Navigationsleiste): auf dem Desktop / wenn eine App vorne ist
+    bool discordWeb = false;                      // unten Discord-Web statt der eigenen Listen
     bool todoOn = false, todoLoaded = false;     // Erweiterung "To-do-Liste"
     std::vector<std::pair<bool, std::wstring>> todos;  // erledigt, Text
     int glass = 50;                              // Glas-Stärke: 0 matt, 50 wie bisher, 100 wie bei Apple
@@ -668,6 +674,8 @@ static void InitIni() {
     }
     g.onlyDesktop = GetPrivateProfileIntW(L"Einstellungen", L"NurDesktop", 0, g.ini.c_str()) != 0;
     g.gameOverlay = GetPrivateProfileIntW(L"Einstellungen", L"UeberSpielen", 0, g.ini.c_str()) != 0;
+    g.startDesk = GetPrivateProfileIntW(L"Einstellungen", L"StartDesktop", 0, g.ini.c_str());
+    g.startApp = GetPrivateProfileIntW(L"Einstellungen", L"StartApp", 1, g.ini.c_str());
     g.blur = GetPrivateProfileIntW(L"Einstellungen", L"Unschaerfe", 1, g.ini.c_str()) != 0;
     g.bgAlpha = std::max(40, std::min(255, (int)GetPrivateProfileIntW(L"Einstellungen", L"Deckkraft", 135, g.ini.c_str())));
     std::wstring col = IniGet(L"Einstellungen", L"Farbe");
@@ -721,6 +729,8 @@ static void InitIni() {
     g.tutorialSeen = GetPrivateProfileIntW(L"Einstellungen", L"TutorialGesehen", 0, g.ini.c_str()) != 0;
     g.tutorialInSettings = GetPrivateProfileIntW(L"Einstellungen", L"TutorialReiter", 0, g.ini.c_str()) != 0;
     g.todoOn = GetPrivateProfileIntW(L"Erweiterungen", L"Todo", 0, g.ini.c_str()) != 0;
+    g.discordOn = GetPrivateProfileIntW(L"Erweiterungen", L"Discord", 0, g.ini.c_str()) != 0;
+    g.discordWeb = GetPrivateProfileIntW(L"Erweiterungen", L"DiscordWeb", 0, g.ini.c_str()) != 0;
     g.icalUrl = IniGet(L"Erweiterungen", L"KalenderICal");
     {
         std::wstring order = IniGet(L"Einstellungen", L"Leiste");
@@ -1581,7 +1591,7 @@ static void UpdateSearch() {
 
 // ---------------------------------------------------------------- Layout
 
-static int ContentTop() { return g.view == View::Music ? S(176) : S(108); }  // Bibliothek: feste Reihe Favoriten/Playlists/Zuletzt
+static int ContentTop() { return g.view == View::Music ? S(176) : g.view == View::Discord ? S(60) : S(108); }  // Bibliothek: feste Reihe Favoriten/Playlists/Zuletzt
 static bool DuckEnabled() { return g.duckOn; }
 static HBITMAP MakeLogoBitmap(int px);
 static std::wstring HeaderTitle();
@@ -1591,6 +1601,11 @@ static bool OfferUpdate();
 static void DrawTutorialPage(HDC dc, const RECT& r);
 static void SetTutorialTab(bool inSettings);
 static std::vector<int> NavPages();
+static std::vector<int> NavPages();
+static const wchar_t* StartName(int page) {
+    return page == 1 ? L"Musik" : page == 2 ? L"Kalender" : page == 5 ? L"Timer" : page == 7 ? L"To-do" : page == 8 ? L"Discord" : L"Apps";
+}
+static bool HasCallBar();
 static int ContentBottom();
 static SIZE_T RunningRam(int idx);
 static bool ConfirmBox(const std::wstring& msg);
@@ -1668,13 +1683,17 @@ static void LayoutDesign(int W, int pad, int y0) {
         y += ch + gap;
     }
     {   // Allgemein
-        int ch = headH + (7 + (g.clickClose ? 1 + (g.clickWide ? 1 : 0) : 0)) * rowH2 + ip;
+        int ch = headH + (9 + (g.clickClose ? 1 + (g.clickWide ? 1 : 0) : 0)) * rowH2 + ip;
         g.hits.push_back({{pad, y, pad + cw, y + ch}, HT::SetCard, -3, -3});
         g.hits.push_back({{pad, y, pad + cw, y + headH}, HT::SetSection, 1});
         int ry = y + headH;
         toggle(row(ry, 5), 1);
         toggle(row(ry, 6), 2);
         toggle(row(ry, 41), 41);  // Über Spielen einblenden
+        for (int k = 0; k < 2; k++) {  // Startseite: Desktop / andere App
+            RECT rs = row(ry, 42 + k);
+            g.hits.push_back({{rs.left + labelW + S(40), rs.top + (rowH2 - S(32)) / 2, rs.right - S(6), rs.top + (rowH2 + S(32)) / 2}, HT::SetButton, 9 + k});
+        }
         RECT r11 = row(ry, 11);  // Taste zum Öffnen
         int bh = S(32), by = r11.top + (rowH2 - bh) / 2;
         g.hits.push_back({{r11.left + labelW + S(40), by, r11.right - S(6), by + bh}, HT::SetButton, 3});
@@ -1738,6 +1757,15 @@ static void LayoutSuggested(int W, int pad, int y0) {
         if (g.timerOn) g.hits.push_back({{pad + cw - S(16) - 2 * bw - S(10), by4, pad + cw - S(16) - bw - S(10), by4 + bh}, HT::PlugBtn, 13});
         y += ch4 + S(12);
     }
+    {   // Discord
+        int hd = S(150);
+        g.hits.push_back({{pad, y, pad + cw, y + hd}, HT::PlugCard, 9});
+        int byd = y + hd - S(14) - bh;
+        g.hits.push_back({{pad + cw - S(16) - bw, byd, pad + cw - S(16), byd + bh}, HT::PlugBtn, 30});
+        if (g.discordOn) g.hits.push_back({{pad + cw - S(16) - 2 * bw - S(10), byd, pad + cw - S(16) - bw - S(10), byd + bh}, HT::PlugBtn, 31});
+        if (g.discordOn) g.hits.push_back({{pad + S(18), byd, pad + cw - S(16) - 2 * bw - S(20), byd + bh}, HT::PlugBtn, 32});  // Web oder eigene Ansicht
+        y += hd + S(12);
+    }
     {   // Vorschläge
         int ch5 = S(130);
         g.hits.push_back({{pad, y, pad + cw, y + ch5}, HT::PlugCard, 4});
@@ -1778,6 +1806,7 @@ static void LayoutSuggested(int W, int pad, int y0) {
         };
         place(0);  // WizTree
         place(1);  // Claude
+        place(9);  // Discord
         static const int cards[2][4] = {{2, 4, 7, 8}, {3, 5, 6, -1}};  // Musik-Sync, Vorschläge, Equalizer, Songtext-Editor | Timer, Kalender, To-do
         for (int group = 0; group < 2; group++) {
             g.hits.push_back({{pad, y, pad + cw, y + S(56)}, HT::PlugGroup, group});
@@ -2162,6 +2191,8 @@ static void LayoutMusic(int W, int pad, int y0) {
         static const int albumH[] = {72, 88, 108};
         int rowH = RowH(albumH[g.musicSize]);
         int npl = (int)Music_Playlists().size();
+        g.hits.push_back({{pad, y, pad + cw, y + S(44)}, HT::PlManage, 0});  // Verwalten: Songs per Ziehen in Playlists
+        y += S(52);
         for (int pl = 0; pl < npl; pl++) {
             g.hits.push_back({{pad, y, pad + cw, y + rowH}, HT::MAlbum, pl});
             y += rowH + S(8);
@@ -2250,20 +2281,8 @@ static void LayoutSongEdit(int W, int pad, int y0) {
     y += S(24);
     g.hits.push_back({{pad, y, pad + cw, y + S(38)}, HT::EditField, 2});
     y += S(52);
-    if (g.trimLen > 1) {  // Schneiden
-        g.hits.push_back({{pad, y, pad + cw, y + S(22)}, HT::EditLabel, 2});
-        y += S(26);
-        g.hits.push_back({{pad, y, pad + cw, y + S(64)}, HT::SetSlider, 10});
-        y += S(68);
-        g.hits.push_back({{pad, y, pad + cw, y + S(20)}, HT::EditLabel, 3});  // Millisekunden beider Linien
-        y += S(28);
-        int tw = (cw - 2 * S(10)) / 3;
-        g.hits.push_back({{pad, y, pad + tw, y + S(36)}, HT::EditBtn, 4});
-        g.hits.push_back({{pad + tw + S(10), y, pad + 2 * tw + S(10), y + S(36)}, HT::EditBtn, 5});
-        g.hits.push_back({{pad + 2 * tw + S(20), y, pad + cw, y + S(36)}, HT::EditBtn, 8});
-        y += S(44);
-        g.hits.push_back({{pad, y, pad + bw, y + S(36)}, HT::EditBtn, 6});
-        g.hits.push_back({{pad + bw + S(10), y, pad + cw, y + S(36)}, HT::EditBtn, 7});
+    if (g.trimLen > 1) {  // Schneiden: eigenes Fenster
+        g.hits.push_back({{pad, y, pad + cw, y + S(40)}, HT::EditBtn, 9});
         y += S(52);
     }
     g.hits.push_back({{pad, y, pad + bw, y + S(38)}, HT::EditBtn, 2});
@@ -2607,6 +2626,46 @@ static void Layout() {
             g.hits.push_back({{pad + cw - S(42), y + (rh - S(32)) / 2, pad + cw - S(8), y + (rh + S(32)) / 2}, HT::TodoDel, i});
         }
         g.contentH = y - y0;
+    } else if (g.view == View::Discord) {
+        DcState dcs = Discord_State();
+        int cw = W - 2 * pad, y = y0;
+        int rows = std::min(3, ((int)dcs.members.size() + 3) / 4);
+        bool inCall = dcs.connected && !dcs.channel.empty();
+        int callH = S(46) + rows * S(92) + (inCall ? S(56) : 0);
+        g.hits.push_back({{pad, y, pad + cw, y + callH}, HT::DcCall, 0});
+        if (inCall)
+            for (int b = 0; b < 3; b++) {  // Mikro, Ton, Verlassen
+                int bx = pad + cw / 2 - S(86) + b * S(62), by = y + callH - S(50);
+                g.hits.push_back({{bx, by, bx + S(50), by + S(40)}, HT::DcBtn, b});
+            }
+        y += callH + S(12);
+        g.chatRect = {};
+        if (g.discordWeb) {
+            g.chatRect = {pad, y, pad + cw, ContentBottom()};
+            g.contentH = 0;
+        } else {
+        int half = (cw - S(8)) / 2, nh = S(86), bottom = y;
+        for (int col = 0; col < 2; col++) {  // links private Nachrichten, rechts Server-Pings; neueste oben
+            int x = pad + col * (half + S(8)), ny = y, n = 0;
+            g.hits.push_back({{x, ny, x + half, ny + S(26)}, HT::DcHead, col});
+            for (auto& note : dcs.notes)
+                if (note.guildId.empty() == (col == 0)) {  // Knopf "alle gelesen", nur wenn etwas da ist
+                    g.hits.push_back({{x + half - S(62), ny + S(1), x + half - S(36), ny + S(25)}, HT::DcReadAll, col});
+                    break;
+                }
+            ny += S(32);
+            for (int i = 0; i < (int)dcs.notes.size(); i++) {
+                if (dcs.notes[i].guildId.empty() != (col == 0)) continue;
+                g.hits.push_back({{x, ny, x + half, ny + nh}, HT::DcNote, i});
+                g.hits.push_back({{x + half - S(28), ny + S(4), x + half - S(4), ny + S(28)}, HT::DcRead, i});
+                ny += nh + S(6);
+                n++;
+            }
+            if (!n) ny += S(30);
+            bottom = std::max(bottom, ny);
+        }
+        g.contentH = bottom - y0;
+        }
     } else if (g.view == View::Suggest) {
         int cw = W - 2 * pad, y = y0, rh = RowH(58);
         // oben im Kopf sitzt das Suchfeld, die Knöpfe direkt darunter
@@ -2717,6 +2776,7 @@ static void Layout() {
     if (HasMusicBar()) {
         RECT mb = {pad, H - S(18) - S(kBarH), W - pad, H - S(18)};  // unten: normaler Rand (pad enthält links die Navigationsleiste)
         g.hits.push_back({mb, HT::MusicBar, 0});
+        if (HasCallBar()) g.hits.push_back({{mb.left, mb.top - S(46), mb.right, mb.top - S(6)}, HT::CallBar, 0});
         // Aufbau: links großes Cover | daneben oben links der Bibliothek-Knopf, oben mittig Titel + Künstler |
         //        darunter breiter Fortschrittsbalken | unten mittig Zurück/Play/Weiter, unten links Lautstärke, unten rechts Zeit
         int textL = mb.left + S(14) + S(kBarArt) + S(16), areaR = mb.right - S(14), cx = (textL + areaR) / 2;
@@ -2753,6 +2813,17 @@ static void Layout() {
     if ((g.view == View::Folder || g.view == View::Settings || MusicView() || g.view == View::AllApps || g.view == View::NowPlaying || g.view == View::Suggest) &&
         !(!g.appsOn && g.view == View::Music)) {
         g.hits.push_back({{pad - S(6), S(14), pad + S(30), S(50)}, HT::Back, 0});
+        if (g.view == View::Music) {  // auch aus der Musik-Bibliothek in die Einstellungen
+            HDC mdc = GetDC(nullptr);
+            HGDIOBJ old = SelectObject(mdc, g.fTitle);
+            std::wstring title = HeaderTitle();
+            SIZE size = {};
+            GetTextExtentPoint32W(mdc, title.c_str(), (int)title.size(), &size);
+            SelectObject(mdc, old);
+            ReleaseDC(nullptr, mdc);
+            int mx = pad + S(36) + size.cx + S(6);
+            g.hits.push_back({{mx, S(15), mx + S(34), S(49)}, HT::Gear, 0});
+        }
     } else {
         g.hits.push_back({{pad - S(6), S(14), pad + S(30), S(50)}, HT::Logo, 0});
         HDC sdc = GetDC(nullptr);
@@ -2779,7 +2850,6 @@ static void Layout() {
         if (g.batt >= 0) put(HT::Battery, S(64));
         put(HT::Wifi, b);
         put(HT::Bluetooth, b);
-        if (g.view == View::Music || g.view == View::MusicList) put(HT::MusicManage, b);  // Musik verwalten
         g.headerRight = x + gp;
     }
     if (g.view == View::MusicSettings) {  // Größe der Alben und Songs
@@ -2802,6 +2872,7 @@ static std::wstring HeaderTitle() {
     if (g.view == View::Chat) return L"Claude";
     if (g.view == View::Timer) return L"Timer";
     if (g.view == View::Todo) return L"To-do";
+    if (g.view == View::Discord) return L"Discord";
     if (g.view == View::Tutorial) return L"Tutorial";
     if (g.view == View::Suggest) return g.showSearch ? L"Suchtreffer" : g.suggestFrom.empty() ? std::wstring(L"Vorschläge") : L"Passend zu " + g.suggestFrom;
     if (g.view == View::NowPlaying) return L"Läuft gerade";
@@ -2817,6 +2888,7 @@ static std::vector<int> NavPages() {
     if (g.timerOn) p.push_back(5);  // Timer (Erweiterung)
     if (g.todoOn) p.push_back(7);                  // To-do-Liste (Erweiterung)
     if (g.claudeOn) p.push_back(4);  // Claude-Chat (Erweiterung)
+    if (g.discordOn) p.push_back(8);
     if (g.appsOn && !WizTree_Exe().empty()) p.push_back(3);
     auto rank = [](int page) { return (int)(std::find(g.navOrder.begin(), g.navOrder.end(), page) - g.navOrder.begin()); };
     std::stable_sort(p.begin(), p.end(), [&](int a, int b) { return rank(a) < rank(b); });  // unbekannte bleiben hinten
@@ -2827,17 +2899,19 @@ static int NavPage() {
     if (g.view == View::Chat) return 4;
     if (g.view == View::Timer) return 5;
     if (g.view == View::Todo) return 7;
+    if (g.view == View::Discord) return 8;
     if (g.view == View::Suggest) return 1;  // gehört zur Musikseite
     if (g.view == View::Calendar) return 2;
     if (g.view == View::Music || g.view == View::MusicList || g.view == View::SongEdit || g.view == View::MusicSettings || g.view == View::NowPlaying) return 1;
     return 0;
 }
-static bool IsHeaderHit(HT t) { return t == HT::Back || t == HT::NavBar || t == HT::Nav || t == HT::Menu || t == HT::Gear || t == HT::Tab || t == HT::MusicBar || t == HT::Bluetooth ||
+static bool IsHeaderHit(HT t) { return t == HT::CallBar || t == HT::Back || t == HT::NavBar || t == HT::Nav || t == HT::Menu || t == HT::Gear || t == HT::Tab || t == HT::MusicBar || t == HT::Bluetooth ||
                                        t == HT::Logo || t == HT::Wifi || t == HT::Battery || t == HT::BarVol || t == HT::VolIcon || t == HT::TitleBtn || t == HT::SortBtn || t == HT::CalNav || t == HT::StorageRefresh || t == HT::ChatNew ||
                                      t == HT::MediaPrev || t == HT::MediaPlay || t == HT::MediaNext || t == HT::MediaPhone ||
                                      t == HT::MusicOpen || t == HT::PlayMode || t == HT::MProgress || t == HT::MusicManage || t == HT::MSize ||
                                      t == HT::NpCover || t == HT::NpLyrics || t == HT::LrcEdit || t == HT::EqBtn || t == HT::NpEdit || t == HT::BarCover || t == HT::LibTab || t == HT::FavBtn || t == HT::TutorialOpen; }
-static int ContentBottom() { return !HasMusicBar() ? g.h : g.h - S(18) - S(kBarH) - S(8); }
+static bool HasCallBar() { return g.discordOn && HasMusicBar() && g.view != View::Discord && Discord_InCall(); }
+static int ContentBottom() { return !HasMusicBar() ? g.h : g.h - S(18) - S(kBarH) - S(8) - (HasCallBar() ? S(46) : 0); }
 static bool OrdnerPage() { return (g.view == View::Settings && g.setTab == 1) || g.view == View::MusicSettings; }  // zweigeteilte Seiten (Ordner, Musik)
 
 static RECT PaneClip(int pane) {
@@ -3108,9 +3182,9 @@ static void DrawGlyphButton(HDC dc, const RECT& r, const wchar_t* glyph, bool ho
 static bool LoadImageCover(const std::wstring& path, int W, int H, std::vector<uint32_t>& out);
 
 // Cover in Anzeigegröße mit runden Ecken (zwischengespeichert, solange die Leiste offen ist)
-static HBITMAP CoverBmp(const std::wstring& path, int px) {
+static HBITMAP CoverBmp(const std::wstring& path, int px, bool circle = false) {
     if (path.empty()) return nullptr;
-    std::wstring key = path + L"|" + std::to_wstring(px);
+    std::wstring key = path + L"|" + std::to_wstring(px) + (circle ? L"o" : L"");
     auto it = g.coverCache.find(key);
     if (it != g.coverCache.end()) return it->second;
     HBITMAP bmp = nullptr;
@@ -3121,7 +3195,7 @@ static HBITMAP CoverBmp(const std::wstring& path, int px) {
         void* bits = nullptr;
         bmp = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
         if (bmp) {
-            float R = std::max(3.f, px * 0.16f);
+            float R = circle ? px / 2.f : std::max(3.f, px * 0.16f);
             uint32_t* d = (uint32_t*)bits;
             for (int y = 0; y < px; y++)
                 for (int x = 0; x < px; x++) {
@@ -3152,6 +3226,45 @@ static void FreeCovers() {
 // Cover zeichnen (nach dem Zusammensetzen) oder Platzhalter mit Notensymbol
 // Claude-Symbol (von claude.ai geholt wie die Website-Symbole der Favoriten-Links), aber nur der helle Strahlenstern ohne die orange Fläche:
 // die Helligkeit im Blaukanal (Orange ≈ 70–90, Stern ≈ 220+) wird zur Deckkraft, gezeichnet wird in Weiß. nullptr, solange das Symbol fehlt.
+// Discord-Zeichen ohne die blaue Fläche, wie beim Claude-Symbol: nur die hellen Teile des Website-Symbols
+static HBITMAP DiscordIcon(int px) {
+    std::wstring f = FaviconFile(L"discord.com");
+    if (GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
+    std::wstring key = L"discord-glyph|" + std::to_wstring(px);
+    auto it = g.coverCache.find(key);
+    if (it != g.coverCache.end()) return it->second;
+    HBITMAP bmp = nullptr;
+    std::vector<uint32_t> img;
+    if (LoadImageCover(f, px, px, img)) {
+        BITMAPINFO bi = {};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), px, -px, 1, 32, BI_RGB};
+        void* bits = nullptr;
+        bmp = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (bmp) {
+            uint32_t* d = (uint32_t*)bits;
+            // Das Symbol kommt je nach Quelle als helles Zeichen auf Blau, als blaues Zeichen auf Weiß oder ohne Fläche:
+            // das Zeichen ist jeweils die kleinere Farbgruppe, ohne Fläche alles Sichtbare
+            size_t visible = 0, bright = 0;
+            for (uint32_t c : img)
+                if ((c >> 24) > 128) {
+                    visible++;
+                    bright += ((c >> 16) & 255) > 170;
+                }
+            bool plain = bright < visible / 12, invert = bright * 2 > visible;
+            for (size_t i = 0; i < (size_t)px * px; i++) {
+                float t = ((int)((img[i] >> 16) & 255) - 120) / 110.f;  // (int): sonst wird Blau ohne Vorzeichen riesig  // Rotanteil: Blau 88 -> 0, Weiß 255 -> 1
+                t = t < 0 ? 0 : t > 1 ? 1 : t;
+                if (plain) t = 1;
+                else if (invert) t = 1 - t;
+                int a = (int)((img[i] >> 24) * t), c = 245 * a / 255;
+                d[i] = ((uint32_t)a << 24) | ((uint32_t)c << 16) | ((uint32_t)c << 8) | (uint32_t)c;
+            }
+        }
+    }
+    g.coverCache[key] = bmp;
+    return bmp;
+}
+
 static HBITMAP ClaudeIcon(int px) {
     std::wstring f = FaviconFile(L"claude.ai");
     if (GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
@@ -3469,6 +3582,99 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         Text(dc, g.todos[h.idx].second, {h.rc.left + S(46), h.rc.top, h.rc.right - S(48), h.rc.bottom}, g.fText, done ? cDim : cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         break;
     }
+    case HT::DcCall: {  // wie in Discord: dunkle Fläche, Kacheln mit Profilbild, grüner Rand beim Sprechen
+        DcState dcs = Discord_State();
+        FillRound(dc, h.rc, S(14), RGB(35, 36, 40));
+        bool inCall = dcs.connected && !dcs.channel.empty();
+        std::wstring head = !dcs.connected ? dcs.status : dcs.channel.empty() ? std::wstring(L"Gerade in keinem Call") : dcs.channel;
+        Text(dc, head, {h.rc.left + S(14), h.rc.top + S(8), h.rc.right - S(60), h.rc.top + S(40)}, g.fHead, inCall ? RGB(35, 165, 90) : cText,
+             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        if (!inCall) break;
+        int count = (int)dcs.members.size();
+        if (count > 12)
+            Text(dc, L"+" + std::to_wstring(count - 12), {h.rc.right - S(60), h.rc.top + S(8), h.rc.right - S(14), h.rc.top + S(40)}, g.fSmall, cDim, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        int tw = (h.rc.right - h.rc.left - S(16)) / 4;
+        for (int i = 0; i < count && i < 12; i++) {
+            const DcMember& m = dcs.members[i];
+            int x = h.rc.left + S(8) + (i % 4) * tw, y = h.rc.top + S(46) + (i / 4) * S(92);
+            FillRound(dc, {x + S(3), y, x + tw - S(3), y + S(86)}, S(10), RGB(49, 51, 56));
+            int av = S(48), ax = x + (tw - av) / 2, ay = y + S(8);
+            if (m.speaking) {  // wie in Discord: runder Ring mit schmalem Abstand zum Bild
+                FillCircle(dc, ax + av / 2, ay + av / 2, av / 2 + S(4), RGB(35, 165, 90));
+                FillCircle(dc, ax + av / 2, ay + av / 2, av / 2 + S(2), RGB(49, 51, 56));
+            }
+            FillCircle(dc, ax + av / 2, ay + av / 2, av / 2, RGB(88, 101, 242));
+            HBITMAP bmp = m.avatar.empty() ? nullptr : CoverBmp(m.avatar, av, true);
+            if (bmp) g.iconQueue.push_back({-3, ax, ay, av, CurrentClip(dc), g.drawFade, bmp});
+            else Text(dc, m.name.substr(0, 1), {ax, ay, ax + av, ay + av}, g.fHead, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            Text(dc, m.name, {x + S(6), y + S(60), x + tw - S(m.muted || m.deaf ? 24 : 6), y + S(84)}, g.fSmall, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            if (m.muted || m.deaf)
+                Text(dc, m.deaf ? L"\uE74F" : L"\uEC54", {x + tw - S(26), y + S(60), x + tw - S(6), y + S(84)}, g.fGlyph, RGB(242, 63, 67), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+        break;
+    }
+    case HT::DcBtn: {
+        DcState dcs = Discord_State();
+        bool off = h.idx == 0 ? dcs.selfMute || dcs.selfDeaf : h.idx == 1 && dcs.selfDeaf;
+        FillRound(dc, h.rc, S(12), h.idx == 2 || off ? (hot ? RGB(200, 50, 54) : RGB(242, 63, 67)) : hot ? RGB(78, 80, 88) : RGB(59, 61, 68));
+        Text(dc, h.idx == 0 ? (off ? L"\uEC54" : L"\uE720") : h.idx == 1 ? (off ? L"\uE74F" : L"\uE7F6") : L"\uE778", h.rc, g.fGlyphL, RGB(255, 255, 255),
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        break;
+    }
+    case HT::CallBar: {  // wer im Call ist; Klick öffnet die Discord-Seite
+        DcState dcs = Discord_State();
+        FillRound(dc, h.rc, S(14), hot ? cCardHot : cCard);
+        int av = S(28), x = h.rc.right - S(10) - av, y = (h.rc.top + h.rc.bottom - av) / 2;
+        int shown = std::min(8, (int)dcs.members.size());
+        for (int i = shown - 1; i >= 0; i--, x -= av + S(8)) {
+            const DcMember& m = dcs.members[i];
+            if (m.speaking) {
+                FillCircle(dc, x + av / 2, y + av / 2, av / 2 + S(3), RGB(35, 165, 90));
+                FillCircle(dc, x + av / 2, y + av / 2, av / 2 + S(1), RGB(35, 36, 40));
+            }
+            FillCircle(dc, x + av / 2, y + av / 2, av / 2, RGB(88, 101, 242));
+            HBITMAP bmp = m.avatar.empty() ? nullptr : CoverBmp(m.avatar, av, true);
+            if (bmp) g.iconQueue.push_back({-3, x, y, av, CurrentClip(dc), g.drawFade, bmp});
+            else Text(dc, m.name.substr(0, 1), {x, y, x + av, y + av}, g.fSmall, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+        std::wstring label = dcs.channel;
+        if ((int)dcs.members.size() > shown) label += L"  +" + std::to_wstring(dcs.members.size() - shown);
+        Text(dc, label, {h.rc.left + S(12), h.rc.top, x + av, h.rc.bottom}, g.fSmall, RGB(110, 210, 140), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        break;
+    }
+    case HT::DcHead: {  // Überschrift mit Anzahl, darunter ein Hinweis, solange nichts da ist
+        DcState dcs = Discord_State();
+        int n = 0;
+        for (auto& note : dcs.notes) n += note.guildId.empty() == (h.idx == 0);
+        Text(dc, h.idx == 0 ? L"Nachrichten" : L"Pings", {h.rc.left + S(4), h.rc.top, h.rc.right - S(64), h.rc.bottom}, g.fHead, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (n) {
+            RECT badge = {h.rc.right - S(30), h.rc.top + S(4), h.rc.right - S(2), h.rc.bottom - S(4)};
+            FillRound(dc, badge, S(9), RGB(88, 101, 242));
+            Text(dc, std::to_wstring(n), badge, g.fSmall, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        } else
+            Text(dc, L"Nichts Neues", {h.rc.left + S(4), h.rc.bottom + S(8), h.rc.right, h.rc.bottom + S(32)}, g.fSmall, cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        break;
+    }
+    case HT::DcNote: {
+        DcState dcs = Discord_State();
+        if (h.idx >= (int)dcs.notes.size()) break;
+        const DcNote& n = dcs.notes[h.idx];
+        FillRound(dc, h.rc, S(12), hot ? cCardHot : cCard);
+        int av = S(28), ax = h.rc.left + S(8), ay = h.rc.top + S(8);
+        FillRound(dc, {ax, ay, ax + av, ay + av}, S(8), RGB(88, 101, 242));
+        HBITMAP bmp = n.icon.empty() ? nullptr : CoverBmp(n.icon, av);
+        if (bmp) g.iconQueue.push_back({-3, ax, ay, av, CurrentClip(dc), g.drawFade, bmp});
+        else Text(dc, n.title.substr(0, 1), {ax, ay, ax + av, ay + av}, g.fText, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        Text(dc, n.title, {ax + av + S(6), h.rc.top + S(6), h.rc.right - S(30), h.rc.top + S(24)}, g.fSmall, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        Text(dc, n.time, {ax + av + S(6), h.rc.top + S(23), h.rc.right - S(8), h.rc.top + S(39)}, g.fSmall, cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, n.body, {h.rc.left + S(8), h.rc.top + S(42), h.rc.right - S(8), h.rc.bottom - S(6)}, g.fSmall, cDim, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+        break;
+    }
+    case HT::DcRead:
+    case HT::DcReadAll:
+        if (hot) FillRound(dc, h.rc, S(12), cHover);
+        Text(dc, h.type == HT::DcRead ? L"\uE73E" : L"\uE8FB", h.rc, g.fGlyph, hot ? RGB(110, 210, 140) : cDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        break;
     case HT::SuggestReload:
         FillRound(dc, h.rc, S(16), hot ? cCardHot : cCard);
         Text(dc, L"Neue Songs", h.rc, g.fSmall, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -3543,6 +3749,11 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
             RECT b = {a.left, a.bottom, a.right, h.rc.bottom};
             Text(dc, L"Spotify-Playlist", a, g.fText, cText, DT_LEFT | DT_BOTTOM | DT_SINGLELINE | DT_END_ELLIPSIS);
             Text(dc, L"CSV-Export (z. B. Exportify)", b, g.fSmall, cDim, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
+            break;
+        }
+        if (h.idx == 42 || h.idx == 43) {
+            Text(dc, h.idx == 42 ? L"Start: Desktop" : L"Start: in Apps", {h.rc.left + S(8), h.rc.top, h.rc.right - S(104), h.rc.bottom}, g.fText, cText,
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             break;
         }
         if (h.idx == 41) {
@@ -3744,6 +3955,11 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         break;
     }
     case HT::SetButton:
+        if (h.idx == 9 || h.idx == 10) {
+            FillRound(dc, h.rc, S(10), hot ? cHover : cSearch);
+            Text(dc, StartName(h.idx == 9 ? g.startDesk : g.startApp), h.rc, g.fText, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            break;
+        }
         if (h.idx == 3) {  // Taste zum Öffnen
             FillRound(dc, h.rc, S(10), g.hotCapture ? cAccent : hot ? cHover : cSearch);
             Text(dc, g.hotCapture ? L"Taste drücken …  (Esc = keine)" : HotkeyName(g.hotVk, g.hotMods), h.rc, g.hotCapture ? g.fHead : g.fText, cText,
@@ -3799,10 +4015,10 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
     }
     case HT::PlugCard: {  // Erweiterung: Beschreibung, Lizenz, Stand
         {
-            static const wchar_t* names[] = {L"WizTree – Speicherbelegung", L"Claude – KI-Chat", L"Musik-Sync – Musik aufs Handy", L"Timer", L"Songvorschläge", L"Kalender", L"To-do-Liste", L"Equalizer", L"Songtext-Editor"};
-            static const wchar_t* icons[] = {L"", L"", L"", L"", L"", L"", L"", L"\uE9E9", L"\uE70F"};
-            static const COLORREF colors[] = {RGB(90, 140, 90), RGB(0, 0, 0), RGB(66, 120, 214), RGB(224, 138, 60), RGB(150, 100, 220), RGB(220, 80, 90), RGB(60, 170, 120), RGB(40, 150, 170), RGB(190, 90, 150)};
-            if (h.idx >= 0 && h.idx <= 8) {
+            static const wchar_t* names[] = {L"WizTree – Speicherbelegung", L"Claude – KI-Chat", L"Musik-Sync – Musik aufs Handy", L"Timer", L"Songvorschläge", L"Kalender", L"To-do-Liste", L"Equalizer", L"Songtext-Editor", L"Discord – Call und Pings"};
+            static const wchar_t* icons[] = {L"", L"", L"", L"", L"", L"", L"", L"\uE9E9", L"\uE70F", L"\uE8F2"};
+            static const COLORREF colors[] = {RGB(90, 140, 90), RGB(0, 0, 0), RGB(66, 120, 214), RGB(224, 138, 60), RGB(150, 100, 220), RGB(220, 80, 90), RGB(60, 170, 120), RGB(40, 150, 170), RGB(190, 90, 150), RGB(88, 101, 242)};
+            if (h.idx >= 0 && h.idx <= 9) {
                 bool open = (g.plugOpen & (1u << h.idx)) != 0;
                 RECT chev = {h.rc.right - S(48), h.rc.top, h.rc.right - S(14), h.rc.top + S(72)};
                 if (!open) {
@@ -3838,6 +4054,21 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
                  {h.rc.left + S(18), h.rc.top + S(96), h.rc.right - S(18), h.rc.top + S(116)}, g.fSmall, cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             Text(dc, g.claudeOn ? L"Hinzugefügt" : L"Nicht hinzugefügt", {h.rc.left + S(18), h.rc.bottom - S(50), h.rc.right - S(340), h.rc.bottom - S(14)}, g.fSmall,
                  g.claudeOn ? RGB(110, 210, 140) : cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            break;
+        }
+        if (h.idx == 9) {  // Discord
+            FillRound(dc, h.rc, S(18), cCard);
+            RECT ic = {h.rc.left + S(18), h.rc.top + S(18), h.rc.left + S(62), h.rc.top + S(62)};
+            FillRound(dc, ic, S(12), RGB(88, 101, 242));
+            Text(dc, L"\uE8F2", ic, g.fGlyphL, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            int tx = ic.right + S(14);
+            Text(dc, L"Discord", {tx, h.rc.top + S(16), h.rc.right - S(18), h.rc.top + S(40)}, g.fHead, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            Text(dc, L"Dein Call oben, darunter neue Nachrichten und Pings.", {tx, h.rc.top + S(40), h.rc.right - S(18), h.rc.top + S(60)}, g.fSmall, cDim,
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            Text(dc, L"Braucht eine eigene App im Discord Developer Portal.", {h.rc.left + S(18), h.rc.top + S(70), h.rc.right - S(18), h.rc.top + S(90)}, g.fSmall, cDim,
+                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (!g.discordOn) Text(dc, L"Nicht hinzugefügt", {h.rc.left + S(18), h.rc.bottom - S(50), h.rc.right - S(340), h.rc.bottom - S(14)}, g.fSmall,
+                 g.discordOn ? RGB(110, 210, 140) : cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             break;
         }
         if (h.idx == 8) {  // Songtext-Editor
@@ -3977,6 +4208,16 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
                 Text(dc, ss.state == 1 ? L"Bitte warten …" : g.syncOn ? L"Jetzt abgleichen" : L"Einrichten …", h.rc, g.fHead, RGB(255, 255, 255),
                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
+            break;
+        }
+        if (h.idx == 32) {  // Ansicht unter dem Call
+            FillRound(dc, h.rc, S(10), hot ? cCardHot : cSearch);
+            Text(dc, g.discordWeb ? L"Ansicht: Web" : L"Ansicht: Eigene", h.rc, g.fSmall, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            break;
+        }
+        if (h.idx == 30 || h.idx == 31) {  // Discord
+            FillRound(dc, h.rc, S(10), h.idx == 31 ? (hot ? RGB(200, 60, 60) : cSearch) : hot ? RGB(120, 180, 255) : cAccent);
+            Text(dc, h.idx == 31 ? L"Entfernen" : g.discordOn ? L"Öffnen" : L"Einrichten …", h.rc, g.fHead, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             break;
         }
         if (h.idx == 28 || h.idx == 29) {  // Songtext-Editor
@@ -4581,6 +4822,12 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         Text(dc, g.suggestAddPl ? L"Geladene Songs in die Playlist: an" : L"Geladene Songs in die Playlist: aus", h.rc, g.fSmall, cText,
              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         break;
+    case HT::PlManage:
+        FillRound(dc, h.rc, S(14), hot ? cCardHot : cCard);
+        Text(dc, L"", {h.rc.left + S(8), h.rc.top, h.rc.left + S(44), h.rc.bottom}, g.fGlyph, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, L"Playlists verwalten", {h.rc.left + S(50), h.rc.top, h.rc.right - S(40), h.rc.bottom}, g.fHead, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        Text(dc, L"›", {h.rc.right - S(36), h.rc.top, h.rc.right - S(10), h.rc.bottom}, g.fTitle, cDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        break;
     case HT::PlSuggest:
         FillRound(dc, h.rc, S(14), hot ? cCardHot : cCard);
         Text(dc, L"\uE734", {h.rc.left + S(8), h.rc.top, h.rc.left + S(44), h.rc.bottom}, g.fGlyph, RGB(180, 140, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -4726,6 +4973,11 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         break;
     }
     case HT::EditBtn: {
+        if (h.idx == 9) {
+            FillRound(dc, h.rc, S(12), hot ? cCardHot : cCard);
+            Text(dc, L"Schneiden …", h.rc, g.fHead, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            break;
+        }
         static const wchar_t* names[] = {L"Bild vom PC …", L"Cover im Web suchen", L"Speichern", L"Song löschen",
                                          L"▶  Anfang", L"▶  Ende", L"Nur Auswahl behalten", L"Auswahl entfernen", L"↶  Rückgängig"};
         bool trimmed = g.trimA > 0.05 || g.trimB < g.trimLen - 0.05;
@@ -4746,7 +4998,7 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
             FillRound(dc, h.rc, S(14), cCardHot);
             RECT tr = h.rc;
             if (h.idx == 13) { tr.left += S(14); tr.right -= S(14); }
-            Text(dc, h.idx == 10 ? L"Noch keine Playlist – über das Zahnrad oben rechts anlegen"
+            Text(dc, h.idx == 10 ? L"Noch keine Playlist – über „Playlists verwalten“ anlegen"
                      : h.idx == 14 ? L"Nichts in deiner Bibliothek gefunden"
                      : h.idx == 11 ? L"Noch keine Favoriten – tippe beim Song aufs Herz"
                      : h.idx == 13 ? L"Keine Cover gefunden. Prüfe die Internetverbindung oder ändere Titel und Künstler unten (z. B. ohne Zusätze wie „Official Video“) und such nochmal."
@@ -4954,7 +5206,15 @@ static void DrawScene(HDC dc, int W, int H) {
             bool sel = NavPage() == h.idx;
             if (sel) FillRound(dc, h.rc, S(12), cAccent);
             else if (i == g.hot) FillRound(dc, h.rc, S(12), cHover);
-            static const wchar_t* gl[8] = {L"\uE80F", L"\uEC4F", L"\uE787", L"\uEDA2", L"\uE8BD", L"\uE916", L"\uE734", L"\uE73A"};
+            static const wchar_t* gl[9] = {L"\uE80F", L"\uEC4F", L"\uE787", L"\uEDA2", L"\uE8BD", L"\uE916", L"\uE734", L"\uE73A", L"\uE8F2"};
+            if (h.idx == 8) {  // Discord: dessen Zeichen, bis es geladen ist ein Sprechblasen-Symbol
+                int px = S(30);
+                if (HBITMAP db = DiscordIcon(px)) {
+                    g.iconQueue.push_back({-3, (h.rc.left + h.rc.right - px) / 2, (h.rc.top + h.rc.bottom - px) / 2, px, CurrentClip(dc), 1.f, db});
+                    continue;
+                }
+                StartFavicon(L"discord.com");
+            }
             if (h.idx == 4) {  // Claude: das echte Claude-Symbol (von claude.ai), bis es geladen ist ein Sprechblasen-Symbol
                 int px = S(28);
                 if (HBITMAP cb = ClaudeIcon(px)) {
@@ -5005,6 +5265,11 @@ static void DrawScene(HDC dc, int W, int H) {
             FillRound(dc, g.chatRect, S(12), cSearch);  // sichtbar, bis das Chat-Fenster darüber liegt
         } else if (g.view == View::Tutorial) {
             Text(dc, L"Schritt " + std::to_wstring(g.tutorialPage + 1) + L" von 6", {pad + S(4), S(58), W - pad, S(94)}, g.fSmall, cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        } else if (g.view == View::Discord) {  // keine Infozeile
+            if (g.discordWeb) {
+                FillRound(dc, g.chatRect, S(12), cSearch);  // sichtbar, bis das Discord-Fenster darüber liegt
+                Text(dc, Chat_Status(1), g.chatRect, g.fSmall, cDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
         } else if (g.view == View::Todo) {
             DrawField(dc, {pad, S(58), W - pad, S(94)}, g.query, L"Neue Aufgabe, dann Enter", true);
         } else if (g.view == View::Suggest) {
@@ -5031,7 +5296,7 @@ static void DrawScene(HDC dc, int W, int H) {
     }
 
     int top = ContentTop();
-    if (!g.loaded && g.view != View::Settings && !MusicView() && g.view != View::Timer && g.view != View::Suggest && g.view != View::Todo && g.view != View::Tutorial) {
+    if (!g.loaded && g.view != View::Settings && !MusicView() && g.view != View::Timer && g.view != View::Suggest && g.view != View::Todo && g.view != View::Tutorial && g.view != View::Discord) {
         Text(dc, L"Apps werden geladen …", {0, top + S(40), W, top + S(80)}, g.fText, cDim, DT_CENTER | DT_SINGLELINE);
     } else if (g.view == View::Search && g.results.empty() && g.namingFor < 0) {
         Text(dc, L"Keine Treffer", {0, top + S(40), W, top + S(80)}, g.fText, cDim, DT_CENTER | DT_SINGLELINE);
@@ -5096,7 +5361,17 @@ static bool LoadImageCover(const std::wstring& path, int W, int H, std::vector<u
         IWICBitmapDecoder* dec = nullptr;
         if (SUCCEEDED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec))) {
             IWICBitmapFrameDecode* fr = nullptr;
-            if (SUCCEEDED(dec->GetFrame(0, &fr))) {
+            // Symboldateien (.ico) enthalten mehrere Größen: die größte nehmen, nicht die erste (oft nur 16 Pixel)
+            UINT frames = 0, best = 0, bestW = 0;
+            dec->GetFrameCount(&frames);
+            for (UINT n = 0; frames > 1 && n < frames; n++) {
+                IWICBitmapFrameDecode* one = nullptr;
+                if (FAILED(dec->GetFrame(n, &one))) continue;
+                UINT fw = 0, fh = 0;
+                if (SUCCEEDED(one->GetSize(&fw, &fh)) && fw > bestW) { bestW = fw; best = n; }
+                one->Release();
+            }
+            if (SUCCEEDED(dec->GetFrame(best, &fr))) {
                 UINT iw = 0, ih = 0;
                 fr->GetSize(&iw, &ih);
                 if (iw && ih) {
@@ -5626,16 +5901,20 @@ static void PushLayer(bool content) {
     else
         UpdateLayeredWindow(g.hwnd, nullptr, &dst, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
     if (g.open) lrced::Follow(g.curX, g.y, g.h, g.xShown, g.xHidden);
+    if (g.open) cutwin::Follow(g.curX, g.y, g.h, g.xShown, g.xHidden);
 }
 
 static void UpdateChatWindow() {
-    if (g.open && !g.closing && !g.animating && g.view == View::Chat && g.chatRect.bottom > g.chatRect.top) {
-        RECT wr;
-        GetWindowRect(g.hwnd, &wr);
-        RECT sr = {wr.left + g.chatRect.left, wr.top + g.chatRect.top, wr.left + g.chatRect.right, wr.top + g.chatRect.bottom};
-        Chat_Show(g.hwnd, sr, S(12));
-    } else {
-        Chat_Hide();
+    bool shown = g.open && !g.closing && !g.animating && g.chatRect.bottom > g.chatRect.top;
+    for (int id = 0; id < 2; id++) {
+        if (shown && (id ? g.view == View::Discord && g.discordWeb : g.view == View::Chat)) {
+            RECT wr;
+            GetWindowRect(g.hwnd, &wr);
+            RECT sr = {wr.left + g.chatRect.left, wr.top + g.chatRect.top, wr.left + g.chatRect.right, wr.top + g.chatRect.bottom};
+            Chat_Show(g.hwnd, sr, S(12), id);
+        } else {
+            Chat_Hide(id);
+        }
     }
 }
 
@@ -5971,9 +6250,11 @@ static void FinishClose() {
                 g.npFolder, g.npReturn, g.query};
     ShowWindow(g.hwnd, SW_HIDE);
     lrced::Hide();  // bleibt offen, nur unsichtbar
+    cutwin::Hide();
     StopScrollAnim();
     ClearTextCache();  // Arbeitsspeicher frei, solange zu
-    Chat_Hide();
+    Chat_Hide(0);
+    Chat_Hide(1);
     SetTimer(g.hwnd, T_CHATFREE, 10000, nullptr);  // Claude-Webansicht erst nach 10 s beenden (so lange geht das Wiederöffnen sofort); Anmeldung bleibt gespeichert
     KillTimer(g.hwnd, T_RUN);
     g.showRecent = false;  // "Zuletzt genutzt" beim nächsten Öffnen wieder versteckt
@@ -6041,6 +6322,7 @@ static void ApplyWidth() {
 }
 
 static void OpenBar(POINT pt) {
+    const bool onDesktop = IsDesktopWindow(GetForegroundWindow());  // bevor die Leiste selbst vorne ist
     HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
@@ -6119,6 +6401,27 @@ static void OpenBar(POINT pt) {
         g.scroll = r.scroll;
         g.scrollR = r.scrollR;
         Log(L"Wiederöffnen binnen 10 s: letzte Ansicht bleibt");
+    }
+    if (!resumed) {  // gewählte Startseite; eine nicht (mehr) vorhandene Seite lässt es bei den Apps
+        int page = onDesktop ? g.startDesk : g.startApp;
+        std::vector<int> pages = NavPages();
+        if (std::find(pages.begin(), pages.end(), page) != pages.end()) {
+            if (page == 1) { g.view = View::Music; g.libTab = 0; }
+            else if (page == 5) g.view = View::Timer;
+            else if (page == 7) g.view = View::Todo;
+            else if (page == 8) g.view = View::Discord;
+            else if (page == 2) {
+                if (!g.eventsLoaded) LoadEvents();
+                if (!g.calY) {
+                    int t = Today();
+                    g.calY = t / 10000;
+                    g.calM = t / 100 % 100;
+                    g.calSel = t;
+                }
+                g.view = View::Calendar;
+            }
+            ApplyWidth();
+        }
     }
     if (!g.tutorialSeen && !g.timerRinging) {  // beim ersten Öffnen einmal durch die wichtigsten Funktionen führen
         g.tutorialSeen = true;
@@ -6291,6 +6594,7 @@ static void GoToPage(int p) {
     else if (p == 4) ShowView(View::Chat, -1);
     else if (p == 5) ShowView(View::Timer, -1);
     else if (p == 7) ShowView(View::Todo, -1);
+    else if (p == 8) ShowView(View::Discord, -1);
     else if (p == 6) {
         if (g.showSearch) { Music_PlayPreview(L""); g.previewing = -1; }  // die Nummer gehörte zu den Suchtreffern
         g.showSearch = false;
@@ -7205,6 +7509,58 @@ static void SetMusicSource(int src) {
     }
 }
 
+static void OpenCutWindow() {
+    const std::wstring id = g.editId;
+    int i = Music_Find(id);
+    if (i < 0) return;
+    auto reload = [id] {  // nach Schnitt oder Rückgängig
+        g.editId = id;
+        g.trimLen = Music_Length(id);
+        g.trimA = 0;
+        g.trimB = g.trimLen;
+        g.wave.clear();
+        Music_LoadWave(id, 6000);
+        BuildMusic();
+        if (g.open && !g.closing) Refresh();
+    };
+    cutwin::Host host;
+    host.wave = [id]() -> const std::vector<float>* { return g.editId == id ? &g.wave : nullptr; };
+    host.length = [id] { return Music_Length(id); };
+    host.undoCount = [id] { return Music_UndoCount(id); };
+    host.listen = [id](double from, double to, bool keep) {
+        if (Player_State().active) Player_Stop();
+        g.pst = PlayerState();
+        return Music_PreviewCut(id, from, to, keep);
+    };
+    host.quiet = [] { Music_PlayPreview(L""); };
+    host.toggle = [] {
+        Player_Toggle();
+        g.pst = Player_State();
+    };
+    host.preview = [id](double from, double to) {
+        Music_PlayPreview(L"");
+        Player_Preview(id, from, to);
+        StartDuckWatch(g.hwnd);
+        g.pst = Player_State();
+    };
+    host.trim = [id, reload](double from, double to, bool keep) {
+        if (Player_State().active) Player_Stop();  // Datei freigeben
+        g.pst = PlayerState();
+        bool ok = Music_Trim(id, from, to, keep);
+        if (ok) reload();
+        return ok;
+    };
+    host.undo = [id, reload] {
+        if (Player_State().active) Player_Stop();
+        g.pst = PlayerState();
+        bool ok = Music_Undo(id);
+        if (ok) reload();
+        return ok;
+    };
+    cutwin::Open(g.hwnd, id, Music_Songs()[i].title, g.tint, std::move(host));
+    cutwin::Follow(g.curX, g.y, g.h, g.xShown, g.xHidden);
+    if (cutwin::g_ed) SetForegroundWindow(cutwin::g_ed->wnd), SetFocus(cutwin::g_ed->wnd);
+}
 static void OpenSongEdit(int songIdx) {
     const Song* s = SongAt(songIdx);
     if (!s) return;
@@ -7224,7 +7580,8 @@ static void OpenSongEdit(int songIdx) {
     g.trimHandle = 0;
     g.trimSel = 0;
     g.wave.clear();
-    Music_LoadWave(s->id, 400);
+    if (cutwin::g_ed && cutwin::g_ed->songId != s->id) cutwin::Close();  // anderer Song
+    Music_LoadWave(s->id, 6000);
     ShowView(View::SongEdit);
 }
 
@@ -8366,6 +8723,7 @@ static void Activate(int hitIdx, bool right) {
         IniSet(L"Einstellungen", L"MusikGroesse", std::to_wstring(h.idx).c_str());
         Render();
         break;
+    case HT::PlManage:
     case HT::MusicManage:
         g.query.clear();
         g.creatingFolder = false;
@@ -8436,7 +8794,9 @@ static void Activate(int hitIdx, bool right) {
         Render();
         break;
     case HT::EditBtn:
-        if (h.idx == 0) {
+        if (h.idx == 9) {
+            OpenCutWindow();
+        } else if (h.idx == 0) {
             PickLocalCover();
             Refresh();
         } else if (h.idx == 1) {
@@ -8603,6 +8963,19 @@ static void Activate(int hitIdx, bool right) {
         Render();
         break;
     case HT::SetButton:
+        if (h.idx == 9 || h.idx == 10) {  // Startseite wählen
+            int& page = h.idx == 9 ? g.startDesk : g.startApp;
+            HMENU m = CreatePopupMenu();
+            for (int p : NavPages())
+                if (p != 3 && p != 4) AppendMenuW(m, MF_STRING | (p == page ? MF_CHECKED : 0), p + 1, StartName(p));
+            int cmd = TrackMenu(m);
+            if (cmd > 0) {
+                page = cmd - 1;
+                IniSet(L"Einstellungen", h.idx == 9 ? L"StartDesktop" : L"StartApp", std::to_wstring(page).c_str());
+                Refresh();
+            }
+            break;
+        }
         if (h.idx == 2) { FontMenu(); break; }
         if (h.idx == 4 || h.idx == 5) { ScaleMenu(h.idx == 4); break; }
         if (h.idx == 6) { WidthMenu(); break; }
@@ -8655,6 +9028,29 @@ static void Activate(int hitIdx, bool right) {
     case HT::Nav:
         GoToPage(h.idx);
         break;
+    case HT::CallBar:
+        GoToPage(8);
+        break;
+    case HT::DcBtn:
+        Discord_Action(h.idx);
+        break;
+    case HT::DcRead:
+        Discord_MarkRead(h.idx);
+        Refresh();
+        break;
+    case HT::DcReadAll:
+        Discord_MarkAllRead(h.idx == 0);
+        Refresh();
+        break;
+    case HT::DcNote: {  // den Kanal in der Discord-App öffnen
+        DcState dcs = Discord_State();
+        if (h.idx >= (int)dcs.notes.size()) break;
+        const DcNote n = dcs.notes[h.idx];
+        auto digits = [](const std::wstring& t) { return !t.empty() && t.find_first_not_of(L"0123456789") == std::wstring::npos; };
+        if (!digits(n.channelId) || (!n.guildId.empty() && !digits(n.guildId))) break;
+        OpenLink(L"discord://-/channels/" + (n.guildId.empty() ? std::wstring(L"@me") : n.guildId) + L"/" + n.channelId);
+        break;
+    }
     case HT::LinkChip:
         if (h.idx < (int)g.links.size()) OpenLink(g.links[h.idx].url);
         break;
@@ -8727,6 +9123,47 @@ static void Activate(int hitIdx, bool right) {
             Refresh();
             break;
         }
+        if (h.idx == 32) {
+            g.discordWeb = !g.discordWeb;
+            IniSet(L"Erweiterungen", L"DiscordWeb", g.discordWeb ? L"1" : L"0");
+            if (!g.discordWeb) Chat_Free(1);
+            Refresh();
+            break;
+        }
+        if (h.idx == 30 || h.idx == 31) {  // Discord einrichten / öffnen / entfernen (entfernen löscht die Zugangsdaten)
+            if (h.idx == 30 && g.discordOn) { GoToPage(8); break; }
+            if (h.idx == 31) {
+                Discord_Forget();
+                Chat_Free(1);
+                g.discordOn = false;
+            } else {
+                std::wstring id, secret;
+                const wchar_t* portal = L"https://discord.com/developers/applications";
+                g.menuOpen = true;
+                int pick = hb::Dialog(g.hwnd, L"Discord einrichten",
+                                      std::wstring(L"Du brauchst eine eigene App im Developer Portal:\n") + portal +
+                                          L"\n\nDort: New Application → OAuth2 → Redirect http://localhost speichern, dann Client ID und Secret kopieren.",
+                                      {{L"Seite öffnen", 100}, {L"Weiter", 101}, {L"Abbrechen", IDCANCEL}}, 1, IDCANCEL);
+                g.menuOpen = false;
+                if (pick == 100) ShellExecuteW(nullptr, L"open", portal, nullptr, nullptr, SW_SHOWNORMAL);
+                if (pick != 100 && pick != 101) break;
+                auto trim = [](std::wstring& t) {
+                    size_t a = t.find_first_not_of(L" \t"), b = t.find_last_not_of(L" \t");
+                    t = a == std::wstring::npos ? L"" : t.substr(a, b - a + 1);
+                };
+                if (!InputBox(L"Discord – Client ID", L"Developer Portal → deine App → OAuth2 → Client ID:", id)) break;
+                if (!InputBox(L"Discord – Client Secret", L"Client Secret (wird verschlüsselt gespeichert). Redirect der App: http://localhost", secret)) break;
+                trim(id);
+                trim(secret);
+                if (id.empty() || secret.empty()) break;
+                Discord_SaveSetup(id, secret);
+                g.discordOn = true;
+                Discord_Start(g.hwnd, WM_APP_DISCORD, true);
+            }
+            IniSet(L"Erweiterungen", L"Discord", g.discordOn ? L"1" : L"0");
+            Refresh();
+            break;
+        }
         if (h.idx == 28 || h.idx == 29) {  // Songtext-Editor hinzufügen / öffnen / entfernen
             if (h.idx == 28 && g.lrcOn) {
                 if (Player_State().active) { g.pst = Player_State(); OpenLrcEditor(); }
@@ -8768,7 +9205,8 @@ static void Activate(int hitIdx, bool right) {
                 if (ConfirmBox(L"Claude-Chat wieder entfernen?\nDer Claude-Knopf links verschwindet, die gespeicherte Anmeldung bei claude.ai wird gelöscht.")) {
                     g.claudeOn = false;
                     IniSet(L"Erweiterungen", L"Claude", L"0");
-                    Chat_Free();
+                    Chat_Free(0);
+                    Chat_Free(1);  // gleicher Profilordner
                     PWSTR lp = nullptr;
                     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &lp))) {  // Profil der Webansicht (Anmeldung, Zwischenspeicher)
                         std::wstring d = std::wstring(lp) + L"\\HoverBar\\webview";
@@ -9145,7 +9583,7 @@ static bool Focusable(HT t) {
     switch (t) {
     case HT::None: case HT::SetCard: case HT::SetSection: case HT::SetRowLabel: case HT::Pane: case HT::PaneTitle: case HT::MusicEmpty:
     case HT::EditInfo: case HT::EditLabel: case HT::InfoText: case HT::NavBar: case HT::MusicBar: case HT::RecentCard: case HT::CalHead:
-    case HT::CalInfo: case HT::GameHead: case HT::SetHiddenHead: case HT::SetDrop: case HT::PlDrop: case HT::TimerWheel: case HT::TimerShow: case HT::SuggestInfo: return false;
+    case HT::DcCall: case HT::DcHead: case HT::CalInfo: case HT::GameHead: case HT::SetHiddenHead: case HT::SetDrop: case HT::PlDrop: case HT::TimerWheel: case HT::TimerShow: case HT::SuggestInfo: return false;
     default: return true;
     }
 }
@@ -9211,7 +9649,7 @@ static void OnKeyDown(WPARAM vk) {
         else if (g.view == View::Music && g.query.empty() && g.libTab != 0) { g.libTab = 0; g.scroll = 0; Refresh(); }
         else if (!g.query.empty()) { g.query.clear(); OnQueryChanged(); }
         else if (g.view == View::MusicList || g.view == View::MusicSettings) ShowView(View::Music);
-        else if (g.view == View::Folder || g.view == View::Settings || g.view == View::Music || g.view == View::AllApps || g.view == View::Calendar || g.view == View::Storage || g.view == View::Chat || g.view == View::Timer || g.view == View::Suggest || g.view == View::Todo || g.view == View::Tutorial) {
+        else if (g.view == View::Folder || g.view == View::Settings || g.view == View::Music || g.view == View::AllApps || g.view == View::Calendar || g.view == View::Storage || g.view == View::Chat || g.view == View::Timer || g.view == View::Suggest || g.view == View::Todo || g.view == View::Tutorial || g.view == View::Discord) {
             if (g.view == View::Suggest) { ShowView(View::Music); return; }
             if (!g.appsOn && g.view == View::Music) CloseBar(L"Esc");
             else ShowView(View::Folders);
@@ -9331,7 +9769,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             MONITORINFO mi = {sizeof(mi)};
             GetMonitorInfoW(mon, &mi);
             int corner = MulDiv(60, (int)GetDpiForSystem(), 96);  // Ecken frei lassen (Schließen-Knopf, Uhr)
-            bool atEdge = pt.x >= mi.rcMonitor.right - 1 && pt.y > mi.rcMonitor.top + corner && pt.y < mi.rcMonitor.bottom - corner;
+            bool atEdge = pt.x >= mi.rcMonitor.right - MulDiv(6, (int)GetDpiForSystem(), 96) && pt.x < mi.rcMonitor.right && pt.y > mi.rcMonitor.top + corner && pt.y < mi.rcMonitor.bottom - corner;
             bool button = (GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000;
             if (!atEdge) { g.armed = true; g.edgeSince = 0; return 0; }
             if (!g.armed || button) return 0;
@@ -9348,7 +9786,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (OfferUpdate()) return 0;
             POINT pt;
             GetCursorPos(&pt);
-            if (lrced::Contains(pt)) return 0;  // im Songtext-Editor arbeitet man links neben der Leiste
+            if (cutwin::g_ed) return 0;  // solange das Schnittfenster offen ist, schließt die Killzone die Leiste nicht
+            if (lrced::Contains(pt) || cutwin::Contains(pt)) return 0;  // im Songtext-Editor arbeitet man links neben der Leiste
             int zone = g.monLeft + g.monW * g.killZone / 100;
             SHORT keys = GetAsyncKeyState(VK_LBUTTON);
             bool down = (keys & 0x8000) != 0, clicked = (down && !g.mouseWasDown) || (!down && (keys & 1) && !g.mouseWasDown);
@@ -9500,7 +9939,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             CloudWaitTick();
         } else if (wp == T_CHATFREE) {  // 10 s nach dem Schließen nicht wieder geöffnet: Claude-Webansicht beenden (gibt den Speicher frei)
             KillTimer(hwnd, T_CHATFREE);
-            if (!g.open) { Chat_Free(); TrimMemory(); }
+            if (!g.open) { Chat_Free(0); Chat_Free(1); TrimMemory(); }
         } else if (wp == T_LYRBACK) {  // 2 s nicht mehr im Songtext gedreht: zurück zur aktuellen Zeile
             KillTimer(hwnd, T_LYRBACK);
             g.lyrManual = false;
@@ -9836,7 +10275,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         // Vollbild-Spiel, oder man tippt gerade im Claude-Chat oder Songtext-Editor: Ende-Taste normal weiterreichen
         if (!g.open && g.gameOverlay && !BlockedByFullscreen()) ClipCursor(nullptr);  // Spiele sperren die Maus gern ein
-        if ((!g.open && BlockedByFullscreen()) || (g.open && (Chat_IsOwnWindow(GetForegroundWindow()) || lrced::IsEditor(GetForegroundWindow())))) {
+        if ((!g.open && BlockedByFullscreen()) || (g.open && (Chat_IsOwnWindow(GetForegroundWindow()) || lrced::IsEditor(GetForegroundWindow()) || cutwin::IsEditor(GetForegroundWindow())))) {
             // Spiel/Video im Vollbild: Taste nicht schlucken, sondern ans Spiel weiterreichen (Loslassen kommt dort von selbst an)
             sHoldPassed = true;
             UnregisterHotKey(hwnd, 1);
@@ -9847,6 +10286,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SendInput(1, &in, sizeof(INPUT));
         }
         SetTimer(hwnd, T_ENDHOLD, 30, nullptr);
+        return 0;
+    case WM_APP_DISCORD:
+        if (g.open && !g.closing && !g.animating) Refresh();  // Discord-Seite und Mini-Call-Leiste
         return 0;
     case WM_APP_MUSIC:
         if (wp == MUSIC_PLAYED) {
@@ -10584,6 +11026,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_DESTROY:
+        Discord_Stop();
         Media_Shutdown();
         g_gen++;
         PostQuitMessage(0);
@@ -10813,6 +11256,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
         Music_AddUrl(wcsstr(cmd, L"--addurl ") + 9);
     }
 
+    if (g.discordOn) Discord_Start(hwnd, WM_APP_DISCORD);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);

@@ -9,25 +9,31 @@
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 
-static HWND g_wnd = nullptr;
-static ComPtr<ICoreWebView2Environment> g_env;
-static ComPtr<ICoreWebView2Controller> g_ctl;
-static ComPtr<ICoreWebView2> g_web;
-static bool g_creating = false;
-static std::wstring g_status;
-static std::wstring g_pending = L"https://claude.ai/new";
+struct WebPane {
+    HWND wnd = nullptr;
+    ComPtr<ICoreWebView2Environment> env;
+    ComPtr<ICoreWebView2Controller> ctl;
+    ComPtr<ICoreWebView2> web;
+    bool creating = false;
+    std::wstring status, pending, site;
+    RECT last = {};
+};
+static WebPane g_pane[2] = {{nullptr, {}, {}, {}, false, L"", L"https://claude.ai/new", L"claude.ai"},
+                            {nullptr, {}, {}, {}, false, L"", L"https://discord.com/login", L"discord.com"}};
 
-static void Fit() {
-    if (!g_ctl || !g_wnd) return;
+static void Fit(int i) {
+    WebPane& p = g_pane[i];
+    if (!p.ctl || !p.wnd) return;
     RECT r;
-    GetClientRect(g_wnd, &r);
-    g_ctl->put_Bounds(r);
+    GetClientRect(p.wnd, &r);
+    p.ctl->put_Bounds(r);
 }
 
 static LRESULT CALLBACK ChatProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_SIZE:
-        Fit();
+        for (int i = 0; i < 2; i++)
+            if (g_pane[i].wnd == h) Fit(i);
         return 0;
     case WM_ERASEBKGND: {  // dunkler Grund, solange die Seite lädt
         RECT r;
@@ -51,40 +57,43 @@ static std::wstring ProfileDir() {
     return d + L"\\HoverBar\\webview";
 }
 
-static void CreateWebView() {
-    if (g_creating || g_ctl) return;
-    g_creating = true;
-    g_status = L"Lädt …";
+static void CreateWebView(int i) {
+    WebPane& p = g_pane[i];
+    if (p.creating || p.ctl) return;
+    p.creating = true;
+    p.status = L"Lädt …";
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, ProfileDir().c_str(), nullptr,
-        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT res, ICoreWebView2Environment* env) -> HRESULT {
-            if (FAILED(res) || !env || !g_wnd) {
-                g_creating = false;
-                g_status = L"Webansicht konnte nicht gestartet werden (WebView2-Laufzeit fehlt?).";
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([i](HRESULT res, ICoreWebView2Environment* env) -> HRESULT {
+            WebPane& p = g_pane[i];
+            if (FAILED(res) || !env || !p.wnd) {
+                p.creating = false;
+                p.status = L"Webansicht konnte nicht gestartet werden (WebView2-Laufzeit fehlt?).";
                 return S_OK;
             }
-            g_env = env;
+            p.env = env;
             env->CreateCoreWebView2Controller(
-                g_wnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([](HRESULT r2, ICoreWebView2Controller* ctl) -> HRESULT {
-                           g_creating = false;
-                           if (FAILED(r2) || !ctl || !g_wnd) {
-                               g_status = L"Webansicht konnte nicht erstellt werden.";
+                p.wnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([i](HRESULT r2, ICoreWebView2Controller* ctl) -> HRESULT {
+                           WebPane& p = g_pane[i];
+                           p.creating = false;
+                           if (FAILED(r2) || !ctl || !p.wnd) {
+                               p.status = L"Webansicht konnte nicht erstellt werden.";
                                return S_OK;
                            }
-                           g_ctl = ctl;
-                           ctl->get_CoreWebView2(&g_web);
+                           p.ctl = ctl;
+                           ctl->get_CoreWebView2(&p.web);
                            // dunkler Hintergrund passend zur Leiste
                            ComPtr<ICoreWebView2Controller2> c2;
                            if (SUCCEEDED(ctl->QueryInterface(IID_PPV_ARGS(&c2)))) c2->put_DefaultBackgroundColor({255, 38, 38, 36});
                            ComPtr<ICoreWebView2Settings> s;
-                           if (g_web && SUCCEEDED(g_web->get_Settings(&s))) {
+                           if (p.web && SUCCEEDED(p.web->get_Settings(&s))) {
                                s->put_AreDevToolsEnabled(FALSE);
                                s->put_IsStatusBarEnabled(FALSE);
                            }
                            // Links zu anderen Seiten im normalen Browser öffnen, claude.ai bleibt hier
-                           if (g_web) {
+                           if (p.web) {
                                EventRegistrationToken tok;
-                               g_web->add_NewWindowRequested(
+                               p.web->add_NewWindowRequested(
                                    Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
                                        LPWSTR uri = nullptr;
                                        if (SUCCEEDED(a->get_Uri(&uri)) && uri) {
@@ -99,7 +108,7 @@ static void CreateWebView() {
                                                size_t n = wcslen(d);
                                                return host == d + 1 || (host.size() > n && host.compare(host.size() - n, n, d) == 0);
                                            };
-                                           if (ends(L".google.com") || ends(L".apple.com") || ends(L".claude.ai") || ends(L".anthropic.com"))
+                                           if (ends(L".google.com") || ends(L".apple.com") || ends(L".claude.ai") || ends(L".anthropic.com") || ends(L".discord.com"))
                                                return S_OK;  // WebView2 öffnet ein eigenes Fenster (mit Verbindung zur Seite)
                                            ShellExecuteW(nullptr, L"open", u.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                                        }
@@ -107,23 +116,25 @@ static void CreateWebView() {
                                        return S_OK;
                                    }).Get(),
                                    &tok);
-                               g_web->Navigate(g_pending.c_str());
+                               p.web->Navigate(p.pending.c_str());
                            }
-                           Fit();
+                           Fit(i);
+                           if (i == 1) ctl->put_ZoomFactor(0.8);  // die Leiste ist schmal
                            ctl->put_IsVisible(TRUE);
                            ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-                           g_status.clear();
+                           p.status.clear();
                            return S_OK;
                        }).Get());
             return S_OK;
         }).Get());
     if (FAILED(hr)) {
-        g_creating = false;
-        g_status = L"WebView2-Laufzeit nicht gefunden.";
+        p.creating = false;
+        p.status = L"WebView2-Laufzeit nicht gefunden.";
     }
 }
 
-void Chat_Show(HWND owner, const RECT& sr, int corner) {
+void Chat_Show(HWND owner, const RECT& sr, int corner, int id) {
+    WebPane& p = g_pane[id];
     static bool reg = false;
     if (!reg) {
         WNDCLASSW wc = {};
@@ -134,60 +145,63 @@ void Chat_Show(HWND owner, const RECT& sr, int corner) {
         RegisterClassW(&wc);
         reg = true;
     }
-    if (!g_wnd) {
-        g_wnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED, L"HoverBarChat", L"Claude", WS_POPUP | WS_CLIPCHILDREN,
+    if (!p.wnd) {
+        p.wnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED, L"HoverBarChat", id ? L"Discord" : L"Claude", WS_POPUP | WS_CLIPCHILDREN,
                                 sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
-        if (!g_wnd) return;
-        SetLayeredWindowAttributes(g_wnd, 0, 178, LWA_ALPHA);  // durchsichtig: die Glasleiste scheint durch
+        if (!p.wnd) return;
+        SetLayeredWindowAttributes(p.wnd, 0, id ? 235 : 178, LWA_ALPHA);  // durchsichtig: die Glasleiste scheint durch
         // runde Ecken wie die Karten der Leiste (Windows 11)
         DWM_WINDOW_CORNER_PREFERENCE pref = DWMWCP_ROUNDSMALL;
-        DwmSetWindowAttribute(g_wnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
+        DwmSetWindowAttribute(p.wnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
         (void)corner;
     }
     // nur bei Änderung verschieben/zeigen – und nie aktivieren (sonst verliert das Eingabefeld bei jedem Neuzeichnen den Fokus)
-    static RECT last = {};
-    bool wasVisible = IsWindowVisible(g_wnd) != FALSE;
-    if (!wasVisible || !EqualRect(&last, &sr)) {
-        last = sr;
-        SetWindowPos(g_wnd, HWND_TOPMOST, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    bool wasVisible = IsWindowVisible(p.wnd) != FALSE;
+    if (!wasVisible || !EqualRect(&p.last, &sr)) {
+        p.last = sr;
+        SetWindowPos(p.wnd, HWND_TOPMOST, sr.left, sr.top, sr.right - sr.left, sr.bottom - sr.top, SWP_SHOWWINDOW | SWP_NOACTIVATE);
     }
-    if (!g_ctl) CreateWebView();
+    if (!p.ctl) CreateWebView(id);
     else if (!wasVisible) {
-        g_ctl->put_IsVisible(TRUE);
-        Fit();
+        p.ctl->put_IsVisible(TRUE);
+        Fit(id);
     }
 }
 
-void Chat_Hide() {
-    if (g_ctl) g_ctl->put_IsVisible(FALSE);
-    if (g_wnd) ShowWindow(g_wnd, SW_HIDE);
+void Chat_Hide(int id) {
+    WebPane& p = g_pane[id];
+    if (p.ctl) p.ctl->put_IsVisible(FALSE);
+    if (p.wnd) ShowWindow(p.wnd, SW_HIDE);
 }
 
-void Chat_Free() {
-    if (g_web) {  // Seite merken (laufende Unterhaltung), damit sie beim nächsten Öffnen wieder kommt
+void Chat_Free(int id) {
+    WebPane& p = g_pane[id];
+    if (p.web) {  // Seite merken (laufende Unterhaltung), damit sie beim nächsten Öffnen wieder kommt
         LPWSTR u = nullptr;
-        if (SUCCEEDED(g_web->get_Source(&u)) && u) {
+        if (SUCCEEDED(p.web->get_Source(&u)) && u) {
             std::wstring s = u;
-            if (s.find(L"claude.ai") != std::wstring::npos) g_pending = s;
+            if (s.find(p.site) != std::wstring::npos) p.pending = s;
             CoTaskMemFree(u);
         }
     }
-    if (g_ctl) g_ctl->Close();
-    g_web.Reset();
-    g_ctl.Reset();
-    g_env.Reset();
-    if (g_wnd) { DestroyWindow(g_wnd); g_wnd = nullptr; }
-    g_creating = false;
-    g_status.clear();
+    if (p.ctl) p.ctl->Close();
+    p.web.Reset();
+    p.ctl.Reset();
+    p.env.Reset();
+    if (p.wnd) { DestroyWindow(p.wnd); p.wnd = nullptr; }
+    p.creating = false;
+    p.status.clear();
 }
 
 bool Chat_IsOwnWindow(HWND h) {
-    return g_wnd && h && (h == g_wnd || IsChild(g_wnd, h) || GetAncestor(h, GA_ROOT) == g_wnd);
+    for (auto& p : g_pane)
+        if (p.wnd && h && (h == p.wnd || IsChild(p.wnd, h) || GetAncestor(h, GA_ROOT) == p.wnd)) return true;
+    return false;
 }
 
 void Chat_Navigate(const std::wstring& url) {
-    g_pending = url;
-    if (g_web) g_web->Navigate(url.c_str());
+    g_pane[0].pending = url;
+    if (g_pane[0].web) g_pane[0].web->Navigate(url.c_str());
 }
 
-std::wstring Chat_Status() { return g_status; }
+std::wstring Chat_Status(int id) { return g_pane[id].status; }

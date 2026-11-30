@@ -126,7 +126,7 @@ fun NowPlayingScreen(vm: MusicViewModel, onClose: () -> Unit) {
 
         // Fortschritt (Zeiten ohne die herausgeschnittenen Stellen)
         var drag by remember { mutableStateOf<Float?>(null) }
-        val cuts = song?.cuts.orEmpty()
+        val cuts by vm.playingCuts.collectAsState()
         val total = if (dur > 0) Cuts.kept(cuts, dur) else 0
         val frac = drag ?: if (total > 0) (Cuts.visible(cuts, pos).toFloat() / total).coerceIn(0f, 1f) else 0f
         Slider(

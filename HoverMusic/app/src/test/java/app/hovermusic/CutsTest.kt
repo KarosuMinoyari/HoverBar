@@ -20,4 +20,13 @@ class CutsTest {
         assertEquals("2000-3000", Cuts.undo(c))
         assertEquals("", Cuts.undo(Cuts.undo(c)))
     }
+
+    @org.junit.Test fun mp3Schneiden() {
+        // 100 Frames MPEG1 Layer 3, 128 kbit/s, 44100 Hz: je 417 Byte und 26,12 ms
+        val frame = ByteArray(417).also { it[0] = -1; it[1] = -5; it[2] = -112 }
+        val data = ByteArray(417 * 100).also { for (k in 0 until 100) frame.copyInto(it, k * 417) }
+        org.junit.Assert.assertEquals(417 * 62, Cuts.mp3(data, "0-1000")!!.size)  // 38 Frames weg
+        org.junit.Assert.assertNull(Cuts.mp3(data, "0-99999"))
+        org.junit.Assert.assertNull(Cuts.mp3(ByteArray(500), "0-10"))
+    }
 }

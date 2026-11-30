@@ -37,5 +37,6 @@ Nie direkt aus Claude starten (MSIX-Virtualisierung, siehe Memory). Die Shell vo
 - PC- und Handy-Format müssen zusammenpassen: Änderungen daran immer in beiden Apps und zusammen releasen.
 
 ## Offen
-- Schnitte spielen am Handy beim normalen Abspielen nicht nahtlos (Sprung per 100-ms-Abfrage), am PC MP3-genau nur auf ca. ±13 ms. Lösung wäre eine neu erzeugte Datei.
+- Schnitte am PC nur MP3-Block-genau (ca. 26 ms); am Handy spielt eine geschnittene Kopie (filesDir/cuts).
+- Discord (src/discord.cpp): nur lokale RPC der Desktop-App; Web-Calls sind dort nicht sichtbar. Mikro-Knöpfe und Avatare nicht systematisch geprüft.
 - Handy zeigte nach dem Umbau auf Song-Ordner fast keine Cover (PC-Dateien vollständig). Vermutung: Cloud-Ordner noch am Laden (EXTRA_LOADING, seit 30.11.2026 abgefragt), nicht am Handy bestätigt.

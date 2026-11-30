@@ -5,9 +5,10 @@
 #include <windows.h>
 #include <string>
 
-void Chat_Show(HWND owner, const RECT& screenRect, int cornerPx);  // anzeigen / verschieben
-void Chat_Hide();
-void Chat_Free();                     // Webansicht beenden (gibt den Arbeitsspeicher frei)
+// id: 0 = Claude, 1 = Discord (jede mit eigenem Fenster; Profil und damit Anmeldungen im selben Ordner)
+void Chat_Show(HWND owner, const RECT& screenRect, int cornerPx, int id = 0);  // anzeigen / verschieben
+void Chat_Hide(int id = 0);
+void Chat_Free(int id = 0);           // Webansicht beenden (gibt den Arbeitsspeicher frei)
 bool Chat_IsOwnWindow(HWND h);        // gehört h zum Chat (für Fokus-/Schließen-Logik)?
 void Chat_Navigate(const std::wstring& url);
-std::wstring Chat_Status();           // "", "Lädt …" oder Fehlermeldung
+std::wstring Chat_Status(int id = 0);           // "", "Lädt …" oder Fehlermeldung

@@ -84,6 +84,7 @@ struct DownloadJob {
     std::wstring error;
     std::wstring artist, name, playlist;  // beim Import / bei Vorschlägen: bekannte Angaben
     std::wstring repairId, repairFile;    // Neu-Laden eines unlesbaren Handy-Songs: dessen ID und bisherige Datei
+    std::wstring convertFile, cover;      // vorhandene M4A in MP3 umwandeln (ID in repairId), ohne Download
     int seconds = 0;
 };
 
@@ -121,6 +122,8 @@ void Music_Search(const std::wstring& query);             // YouTube durchsuchen
 void Music_FindPreview(const std::wstring& video);
 void Music_AddToPlaylist(const std::wstring& name, const std::wstring& id);  // Playlist anlegen, falls es sie nicht gibt
 void Music_PlayPreview(const std::wstring& url);           // 30-s-Hörprobe; leer = stoppen
+// So klänge der Schnitt (ohne die Datei zu ändern): je 4 s vor und nach der Lücke, bei keepInside nur die Auswahl
+bool Music_PreviewCut(const std::wstring& id, double from, double to, bool keepInside);
 
 // ---- Bearbeiten
 void Music_UpdateMeta(const std::wstring& id, const std::wstring& title, const std::wstring& artist);

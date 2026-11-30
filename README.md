@@ -15,7 +15,8 @@ Eine Leiste am rechten Bildschirmrand für Windows: Maus an den Rand halten (ode
 - Eigener Player mit Playlists, Favoriten, „Zuletzt gespielt“, Sortieren nach Titel, Wiedergaben oder Importdatum und Songtexten
 - Songs auf YouTube suchen (mit Cover und Hörprobe) oder per Link/Taste laden, mit Fortschrittsbalken
 - Spotify-Playlist übernehmen (CSV-Export)
-- Songs bearbeiten (Titel, Künstler, Cover) und verlustfrei schneiden
+- Songs bearbeiten (Titel, Künstler, Cover) und im eigenen Schnittfenster verlustfrei schneiden (das Original bleibt als Kopie daneben); M4A-Songs werden dafür automatisch in MP3 umgewandelt
+- Discord (Erweiterung, eigene Discord-App nötig): wer im Call ist (mit Mikro-Knöpfen, auch als Mini-Leiste über der Musikleiste), neue Nachrichten und Pings oder wahlweise Discord-Web
 - Tastensteuerung (anpassbar), leiser bei Videos, wahlweise Spotify steuern
 - Musik-Sync über einen Cloud-Ordner aufs Handy (jeder Song mit Cover und Songtext in einem eigenen Ordner)
 
@@ -28,6 +29,7 @@ Eine Leiste am rechten Bildschirmrand für Windows: Maus an den Rand halten (ode
 - Farbe, Glas-Stärke, Hintergrundbild, Schrift, Schriftgröße, Zeilenabstand, Breite
 - Killzone zum Schließen, Home und Kalender abschaltbar (auch als reiner Musik-Player), Symbole sortierbar
 - Pfeiltasten-Bedienung, Tutorial, Update mit Anzeige der Neuerungen
+- Startseite wählbar, getrennt für Desktop und für andere Apps
 
 ### HoverMusic (Android)
 - Spielt die Musik aus HoverBar, Einrichtung per QR-Code, Wiedergabe im Hintergrund
@@ -88,7 +90,7 @@ Eigener Player für die Songs im Musikordner (Standard `Musik\HoverBar`, änderb
 - **Spotify-Playlist übernehmen:** Playlist als CSV exportieren (z. B. mit Exportify), dann Funktionen → *Spotify-Playlist*. HoverBar sucht jeden Titel auf YouTube und lädt ihn in eine gleichnamige Playlist. Genommen wird nur ein Video, dessen Länge höchstens 5 s abweicht (unter den ersten 10 Treffern); sonst wird der Titel nicht geladen. Gleiches gilt für Vorschläge. Die Tonspur kommt nicht von Spotify. Nur für die private Nutzung; Nutzungsbedingungen und Urheberrecht beachten.
 - **Musikleiste unten:** Cover (Klick öffnet „Läuft gerade“), Titel, Fortschritt, Steuerung, Lautstärke (klappt beim Darüberfahren aus), Herz für Favoriten, Zufall/Wiederholen (jeder Klick wechselt den Modus: aus, Zufall, Playlist wiederholen, Song wiederholen).
 - **Läuft gerade:** Großes Cover, Steuerung, Songtext (aus einer `.lrc`-Datei neben dem Song oder von lrclib.net, dabei werden Titel und Künstler übertragen). Mit dem Mausrad im Text suchen, Klick springt dorthin; nach 2 s geht es zurück zur aktuellen Zeile. Nach unten scrollen klappt die Ansicht in die Bibliothek ein. Rechtsklick aufs Cover: Song bearbeiten.
-- **Song schneiden:** Rechtsklick → *Bearbeiten / Schneiden*. Linien für Anfang und Ende (auf die Millisekunde), Wellenform, Rückgängig, „Auswahl entfernen“. Verlustfrei.
+- **Song schneiden:** Rechtsklick → *Bearbeiten / Schneiden* → *Schneiden …*. Eigenes Fenster mit zoombarer Wellenform, Zeiträdern für Minute, Sekunde und Millisekunde, Probehören mit Pause und „Hier = Anfang/Ende“. Wegschneiden spielt erst vor, wie es klingt. Solange das Fenster offen ist, schließt die Killzone nicht. Verlustfrei in MP3-Blöcken (ca. 26 ms).
 - **Tasten:** Öffnen-Taste halten (Standard Ende) + Pos1 = Play/Pause, Bild ab = weiter, Bild auf = zurück, „+“/„−“ = Lautstärke. Jede dieser Tasten lässt sich unter Funktionen → Tasten ändern. Steuern nur den eigenen Player.
 - **Meistgespielt:** Der Knopf neben „Alle abspielen“ sortiert „Alle Songs“ nach Titel oder nach Anzahl der Wiedergaben.
 - **Leiser bei Videos:** Spielt ein Browser oder Video-Player Ton, wird die Musik auf 10 % abgesenkt.
@@ -135,7 +137,7 @@ Eigene App im Ordner `HoverMusic/` (Kotlin, Jetpack Compose, Media3), mit eigene
 - **Von YouTube laden:** In YouTube auf *Teilen* → HoverMusic. yt-dlp wird beim ersten Start in der neuesten Version geholt (Aktualisieren über das Download-Symbol). Beim nächsten Öffnen der App wandert eine Kopie in den Cloud-Ordner; am PC liest sie der Knopf ⟳ neben „Meistgespielt“ ein (ein Balken darunter läuft, solange noch Dateien ankommen) (braucht Schreibrecht: bei älterer Einrichtung den Ordner neu wählen).
 - **Meistgespielt:** „Alle Songs“ lässt sich nach Wiedergaben sortieren (Zahl vom PC plus die auf dem Handy).
 - **Löschen:** im Bearbeiten-Fenster; PC-Songs löscht HoverBar beim nächsten Öffnen auch am PC.
-- **Bearbeiten:** Song lange drücken oder Stift in „Läuft gerade“ (Titel, Künstler, Cover vom Handy oder aus dem Web, Schneiden). „Audio schneiden“ hat Wellenform, millisekundengenaue Linien, Probehören, Auswahl behalten/entfernen und Rückgängig; das Handy überspringt die Stellen beim nächsten Abspielen, die Datei schneidet HoverBar. Braucht Schreibrecht: bei älterer Einrichtung den Ordner neu wählen.
+- **Bearbeiten:** Song lange drücken oder Stift in „Läuft gerade“ (Titel, Künstler, Cover vom Handy oder aus dem Web, Schneiden). „Audio schneiden“ hat Wellenform, millisekundengenaue Linien, Probehören, Auswahl behalten/entfernen und Rückgängig; das Handy legt für MP3 eine geschnittene Kopie an und spielt diese (bis sie fertig ist, überspringt es die Stellen), die Datei im Cloud-Ordner schneidet HoverBar. Braucht Schreibrecht: bei älterer Einrichtung den Ordner neu wählen.
 - **Einstellungen:** Farbe, Hintergrundbild, Glas-Effekt, Schrift, Ausfahren und die Grafik-Extras.
 - **Einhändig laden:** Direktziel „Song laden“ im Teilen-Menü oder die gleichnamige Kachel in den Schnelleinstellungen (kopierter Link).
 - **Favoriten und „Zuletzt“** liegen lokal auf dem Handy (die Favoriten vom PC werden einmal übernommen). Die Bibliothek wird beim Start und über den Aktualisieren-Knopf neu gelesen und für den Start ohne Netz zwischengespeichert. Die Songs selbst streamt oder lädt der Cloud-Anbieter beim Abspielen; wer sie offline braucht, markiert den Ordner im Cloud-App als „offline verfügbar“.
