@@ -69,6 +69,22 @@ inline std::wstring LrcColumns(const std::wstring& text, bool add) {
     return out;
 }
 
+// Name des Ordners eines Songs im Sync-Ordner: wie die Datei, aber gekürzt (Windows-Pfade dürfen nicht beliebig lang sein)
+inline std::wstring SongFolderName(const std::wstring& stem) {
+    std::wstring n = stem.substr(0, 60);
+    while (!n.empty() && (n.back() == L' ' || n.back() == L'.')) n.pop_back();  // das streicht Windows sonst selbst
+    while (!n.empty() && n.front() == L' ') n.erase(0, 1);
+    return n.empty() || n == L"Cover" || n == L"Songtexte" ? L"Song " + n : n;
+}
+// "…\Ordner\Datei.mp3": liegt die Datei in ihrem eigenen Ordner?
+inline bool InOwnFolder(const std::wstring& file) {
+    size_t slash = file.find_last_of(L'\\'), dot = file.find_last_of(L'.');
+    if (slash == std::wstring::npos || slash == 0 || dot == std::wstring::npos || dot < slash) return false;
+    size_t up = file.find_last_of(L'\\', slash - 1);
+    if (up == std::wstring::npos) return false;
+    return file.substr(up + 1, slash - up - 1) == SongFolderName(file.substr(slash + 1, dot - slash - 1));
+}
+
 // CSV mit Anführungszeichen ("" = ein Anführungszeichen, Komma und Zeilenumbruch darin erlaubt); BOM wird übersprungen
 inline std::vector<std::vector<std::string>> ParseCsv(const std::string& s) {
     std::vector<std::vector<std::string>> rows;

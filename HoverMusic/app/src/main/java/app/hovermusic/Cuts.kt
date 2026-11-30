@@ -30,6 +30,19 @@ object Cuts {
     fun keepSelection(cuts: String, from: Long, to: Long, length: Long) = step(cuts, listOf(0L..from, to..length))
     fun undo(cuts: String) = cuts.substringBeforeLast(';', "")
 
+    /** Was zwischen [from] und [to] übrig bleibt: die Stücke, die nacheinander zu hören sind. */
+    fun segments(cuts: String, from: Long, to: Long): List<LongRange> {
+        val out = ArrayList<LongRange>()
+        var at = from
+        for (r in removed(cuts)) {
+            if (r.last <= at || r.first >= to) continue
+            if (r.first > at) out.add(at..r.first)
+            at = r.last
+        }
+        if (to > at) out.add(at..to)
+        return out
+    }
+
     /** Länge, die noch gespielt wird. */
     fun kept(cuts: String, length: Long) = visible(cuts, length)
 

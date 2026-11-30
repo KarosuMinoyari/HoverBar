@@ -42,4 +42,10 @@ class LibraryTest {
         assertNull(lib.byId["IDaP8LeYsrk"]?.uri)
         assertNull(lib.byId["x2"]?.coverUri)
     }
+
+    @Test fun ordnerJeSong() {
+        val json = """{"songs":[{"id":"a","file":"Creo - Crazy/Creo - Crazy.mp3","cover":"Creo - Crazy/a.jpg","lyrics":"Creo - Crazy/Creo - Crazy.lrc"},
+            {"id":"b","file":"alt.mp3","cover":"Cover/b.jpg","lyrics":"Songtexte/alt.lrc"}]}"""
+        org.junit.Assert.assertEquals(setOf("Creo - Crazy"), LibraryLoader.songFolders(json))
+    }
 }

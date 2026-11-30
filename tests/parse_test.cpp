@@ -39,6 +39,11 @@ int main() {
     CHECK(cols == L"[00:01.00]\tEins\r\n[00:02.00][00:03.00]\t Zwei\r\n[Refrain]\r\nohne\r\n[00:04.00]\t");
     CHECK(LrcColumns(cols, false) == lrcText);
     CHECK(LrcColumns(cols, true) == cols);
+    CHECK(SongFolderName(L"Creo - Crazy") == L"Creo - Crazy");
+    CHECK(SongFolderName(std::wstring(59, L'a') + L" bc") == std::wstring(59, L'a'));
+    CHECK(SongFolderName(L"Cover") == L"Song Cover");
+    CHECK(InOwnFolder(L"D:\\M\\Creo - Crazy\\Creo - Crazy.mp3") && !InOwnFolder(L"D:\\M\\Creo - Crazy.mp3"));
+    CHECK(InOwnFolder(L"D:\\M\\" + std::wstring(60, L'x') + L"\\" + std::wstring(90, L'x') + L".m4a"));
     puts("ok");
     return 0;
 }

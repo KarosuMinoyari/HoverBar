@@ -33,7 +33,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     val showNow = MutableStateFlow(false)
     private var folderId: String? = null
     private var cloud: Library? = null  // nur die Songs vom PC; library = cloud + Downloads auf dem Handy
-    val sortByPlays = MutableStateFlow(prefs.sortByPlays)
+    val sortMode = MutableStateFlow(prefs.sortMode)
     val playsTick = MutableStateFlow(0)
     val loading = MutableStateFlow(false)
     val error = MutableStateFlow<String?>(null)
@@ -206,7 +206,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 val tree = prefs.treeUri?.let { Uri.parse(it) }
                 val local = s.id.startsWith("yt:")
                 // ein eingelesener Handy-Download hat die Marke im Dateinamen: dann auch die Kopie in der App löschen
-                val marker = if (local) Upload.marker(s.id) else Regex("""\[yt [^\]]+]""").find(s.file)?.value
+                val marker = if (local) Upload.marker(s.id) else Regex("""\[yt [^\]]+]""").find(s.file.substringAfterLast('/'))?.value
                 withContext(Dispatchers.IO) {
                     if (!local) Edits.deleteInCloud(ctx, tree ?: error("Kein Ordner"), folderId ?: error("Bibliothek zuerst aktualisieren"), s.id, s.title, s.artist)
                     if (marker != null) Edits.deleteDownload(ctx, marker, if (local) tree else null, folderId)
@@ -224,8 +224,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleSort() {
-        sortByPlays.value = !sortByPlays.value
-        prefs.sortByPlays = sortByPlays.value
+        sortMode.value = (sortMode.value + 1) % 3
+        prefs.sortMode = sortMode.value
     }
 
     fun songs(ids: List<String>): List<Song> {

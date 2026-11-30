@@ -76,7 +76,8 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
     val favorites by vm.favorites.collectAsState()
     val recent by vm.recent.collectAsState()
     val currentId by vm.currentId.collectAsState()
-    val byPlays by vm.sortByPlays.collectAsState()
+    val sort by vm.sortMode.collectAsState()
+    val byPlays = sort == 1
     val playsTick by vm.playsTick.collectAsState()
     val download by Downloader.status.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }  // 0 Alle Songs, 1 Favoriten, 2 Playlists, 3 Zuletzt
@@ -159,9 +160,10 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
                 }
                 else -> {
                     // Reihenfolge nur beim Umschalten oder neuer Bibliothek neu, nicht bei jedem Songwechsel
-                    val all = remember(lib, byPlays) {
+                    val all = remember(lib, sort) {
                         val byTitle = lib.songs.sortedBy { it.title.lowercase() }
-                        if (byPlays) byTitle.sortedByDescending { vm.plays(it) } else byTitle
+                        // HoverBar hängt neu importierte Songs hinten an: die Reihenfolge der Bibliothek ist das Importdatum
+                        when (sort) { 1 -> byTitle.sortedByDescending { vm.plays(it) }; 2 -> lib.songs.asReversed(); else -> byTitle }
                     }
                     val songs = when (tab) {
                         1 -> vm.songs(favorites)
@@ -339,7 +341,8 @@ private fun SongList(
     vm: MusicViewModel, title: String, songs: List<Song>, currentId: String?, favorites: List<String>,
     emptyText: String, sortable: Boolean = false, playsTick: Int = 0, onAdd: (() -> Unit)? = null, onSimilar: (() -> Unit)? = null,
 ) {
-    val byPlays by vm.sortByPlays.collectAsState()
+    val sort by vm.sortMode.collectAsState()
+    val byPlays = sort == 1
     var editing by remember { mutableStateOf<Song?>(null) }
     editing?.let { EditDialog(vm, it) { editing = null } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
@@ -348,7 +351,7 @@ private fun SongList(
                 Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (sortable) {
                     Text(
-                        if (byPlays) "Meistgespielt" else "Nach Titel", fontSize = 13.sp,
+                        when (sort) { 1 -> "Meistgespielt"; 2 -> "Neueste zuerst"; else -> "Nach Titel" }, fontSize = 13.sp,
                         modifier = Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable { vm.toggleSort() }.heightIn(min = 40.dp).padding(horizontal = 16.dp, vertical = 11.dp),
                     )

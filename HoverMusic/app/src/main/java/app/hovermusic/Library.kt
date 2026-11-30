@@ -90,7 +90,12 @@ object LibraryLoader {
             children(cr, tree, lyricsDir.docId).filter { !it.isDir }
                 .associate { "Songtexte/" + it.name to DocumentsContract.buildDocumentUriUsingTree(tree, it.docId) }
         } else emptyMap()
-        var library = parse(text, files + lyrics, covers)
+        // seit HoverBar 1.7 hat jeder Song einen eigenen Ordner; nur die in der Bibliothek genannten öffnen
+        val wanted = songFolders(text)
+        val inFolders = kids.filter { it.isDir && it.name in wanted }.flatMap { dir ->
+            children(cr, tree, dir.docId).filter { !it.isDir }.map { "${dir.name}/${it.name}" to DocumentsContract.buildDocumentUriUsingTree(tree, it.docId) }
+        }.toMap()
+        var library = parse(text, files + lyrics + inFolders, covers + inFolders)
         // Änderungen vom Handy, die der PC noch nicht übernommen hat
         files[Edits.FILE_NAME]?.let { u ->
             val edits = Edits.parse(cr.openInputStream(u)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: "")
@@ -104,6 +109,15 @@ object LibraryLoader {
             library = library.copy(playlists = library.playlists.map { p -> Playlist(p.name, (p.songIds + added[p.name].orEmpty()).distinct()) })
         }
         return Loaded(library, text, baseId)
+    }
+
+    /** Unterordner, in denen laut Bibliothek Songs, Cover oder Songtexte liegen. */
+    internal fun songFolders(text: String): Set<String> {
+        val arr = JSONObject(text).optJSONArray("songs") ?: return emptySet()
+        return (0 until arr.length()).flatMap { i ->
+            val o = arr.getJSONObject(i)
+            listOf("file", "cover", "lyrics").map { o.optString(it) }.filter { '/' in it }.map { it.substringBefore('/') }
+        }.toSet() - setOf("Cover", "Songtexte")
     }
 
     /** Aus dem Zwischenspeicher (ohne Dateizugriff): Titel und Listen sofort, Dateien erst nach dem Aktualisieren. */
@@ -122,7 +136,7 @@ object LibraryLoader {
                 Song(
                     id = o.getString("id"),
                     file = file,
-                    title = o.optString("title").ifEmpty { file.removeSuffix(".mp3") },
+                    title = o.optString("title").ifEmpty { file.substringAfterLast('/').removeSuffix(".mp3") },
                     artist = o.optString("artist"),
                     durationSec = o.optInt("duration"),
                     uri = files[file],

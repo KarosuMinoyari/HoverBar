@@ -209,18 +209,18 @@ fun SuggestScreen(vm: MusicViewModel, onClose: () -> Unit) {
             trailingIcon = { if (results != null) TextButton(onClick = { closeSearch() }) { Text("✕") } },
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
         )
+        if (from != null) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Geladene Songs in die Playlist legen", Modifier.weight(1f), fontSize = 14.sp)
+            Switch(toPlaylist, { toPlaylist = it; Prefs(ctx).suggestToPlaylist = it })
+        }
         val hits = results
         if (hits != null) {  // eigene Suche statt der Vorschläge
-            SearchResults(vm, hits, searching) { Downloader.download(ctx, "https://youtu.be/${it.id}", toast = true) }
+            SearchResults(vm, hits, searching) { Downloader.download(ctx, "https://youtu.be/${it.id}", toast = true, playlist = from.takeIf { toPlaylist }) }
             return@Column
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Album-Cover zeigen", Modifier.weight(1f), fontSize = 14.sp)
             Switch(look.suggestCovers, { vm.setLook(look.copy(suggestCovers = it)) })
-        }
-        if (from != null) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Geladene Songs in die Playlist legen", Modifier.weight(1f), fontSize = 14.sp)
-            Switch(toPlaylist, { toPlaylist = it; Prefs(ctx).suggestToPlaylist = it })
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp))
         val items = ideas.orEmpty()

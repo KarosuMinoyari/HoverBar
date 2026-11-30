@@ -36,9 +36,10 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("suggest_to_playlist", true)
         set(v) { sp.edit().putBoolean("suggest_to_playlist", v).apply() }
 
-    var sortByPlays: Boolean
-        get() = sp.getBoolean("sort_plays", false)
-        set(v) { sp.edit().putBoolean("sort_plays", v).apply() }
+    /** "Alle Songs": 0 Titel, 1 meistgespielt, 2 neueste zuerst. */
+    var sortMode: Int
+        get() = sp.getInt("sort_mode", if (sp.getBoolean("sort_plays", false)) 1 else 0)
+        set(v) { sp.edit().putInt("sort_mode", v).apply() }
 
     /** Wiedergaben auf diesem Handy (zählt der Wiedergabedienst). */
     fun plays(id: String): Int = sp.getInt("plays_$id", 0)

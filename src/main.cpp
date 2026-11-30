@@ -237,7 +237,7 @@ enum class HT {
     // Musik
     MusicJob, MusicEmpty, MCard, MTile, MMore, MPlayAll, MRow, PlHead, PlUp, PlDown, PlDelete, PlDrop, PlSongRow,
     AllSongRow, AllSongAdd, AllSongEdit, MusicOpen, MProgress, EditCover, EditBtn, EditInfo, CoverPick, EditLabel, EditField,
-    MAlbum, VolIcon, MusicManage, MSize, MSort, GrabKeyBtn, MReload, TimerWheel, TimerShow, TimerBtn, CtlKeyBtn, ImportBtn, SuggestRow, SuggestAdd, SuggestInfo, SuggestReload, SuggestCovers, TodoRow, TodoDel, CalSync, TutorialOpen, TutCard, TutBtn, TutSetting, InfoLink, InfoText, LrcEdit, EqBtn, SuggestOpen, NpEdit, PlSuggest, SuggestToPl
+    MAlbum, VolIcon, MusicManage, MSize, MSort, GrabKeyBtn, MReload, TimerWheel, TimerShow, TimerBtn, CtlKeyBtn, ImportBtn, SuggestRow, SuggestAdd, SuggestInfo, SuggestReload, SuggestCovers, TodoRow, TodoDel, CalSync, TutorialOpen, TutCard, TutBtn, TutSetting, InfoLink, InfoText, LrcEdit, EqBtn, SuggestOpen, NpEdit, PlSuggest, SuggestToPl, YtSearch
 };
 struct Hit {
     RECT rc;
@@ -385,6 +385,7 @@ struct State {
     // Aussehen
     std::wstring ini;
     bool onlyDesktop = false, blur = true;
+    bool gameOverlay = false;      // per Taste auch über Spielen im Fenster-/randlosen Vollbild öffnen
     // Funktionen
     int musicSrc = 0;              // 0 = HoverBar-Player, 1 = Spotify
     bool duckOn = true, musicKeys = true, grabKey = true;
@@ -567,6 +568,9 @@ struct State {
     bool showSearch = false, searchBusy = false;  // die Vorschläge-Seite zeigt gerade Suchtreffer
     std::vector<Suggestion> found;
     bool kbdNav = false;                        // zuletzt mit Pfeiltasten navigiert (Enter aktiviert dann die Markierung)
+    std::wstring ytQuery;                      // Musikseite: zweite Suchleiste (YouTube); g.query durchsucht dort die Bibliothek
+    bool ytFocus = false;                      //   wird gerade dort getippt?
+    std::vector<int> mFind;                    // Treffer der Bibliothekssuche
     int sortMode = 0;                          // "Alle Songs": 0 Titel, 1 meistgespielt, 2 neueste zuerst
     bool hotCapture = false;                     // wartet in den Einstellungen auf eine neue Taste
     // Musik-Player
@@ -662,6 +666,7 @@ static void InitIni() {
         }
     }
     g.onlyDesktop = GetPrivateProfileIntW(L"Einstellungen", L"NurDesktop", 0, g.ini.c_str()) != 0;
+    g.gameOverlay = GetPrivateProfileIntW(L"Einstellungen", L"UeberSpielen", 0, g.ini.c_str()) != 0;
     g.blur = GetPrivateProfileIntW(L"Einstellungen", L"Unschaerfe", 1, g.ini.c_str()) != 0;
     g.bgAlpha = std::max(40, std::min(255, (int)GetPrivateProfileIntW(L"Einstellungen", L"Deckkraft", 135, g.ini.c_str())));
     std::wstring col = IniGet(L"Einstellungen", L"Farbe");
@@ -1662,12 +1667,13 @@ static void LayoutDesign(int W, int pad, int y0) {
         y += ch + gap;
     }
     {   // Allgemein
-        int ch = headH + (6 + (g.clickClose ? 1 + (g.clickWide ? 1 : 0) : 0)) * rowH2 + ip;
+        int ch = headH + (7 + (g.clickClose ? 1 + (g.clickWide ? 1 : 0) : 0)) * rowH2 + ip;
         g.hits.push_back({{pad, y, pad + cw, y + ch}, HT::SetCard, -3, -3});
         g.hits.push_back({{pad, y, pad + cw, y + headH}, HT::SetSection, 1});
         int ry = y + headH;
         toggle(row(ry, 5), 1);
         toggle(row(ry, 6), 2);
+        toggle(row(ry, 41), 41);  // Über Spielen einblenden
         RECT r11 = row(ry, 11);  // Taste zum Öffnen
         int bh = S(32), by = r11.top + (rowH2 - bh) / 2;
         g.hits.push_back({{r11.left + labelW + S(40), by, r11.right - S(6), by + bh}, HT::SetButton, 3});
@@ -1942,6 +1948,8 @@ static void LoadFavRecent() {
     g.favIds = SplitList(IniGetLong(L"Musik", L"Favoriten"));
     g.recentIds = SplitList(IniGetLong(L"Musik", L"ZuletztGespielt"));
     Music_SetFavorites(g.favIds);
+    // wurde die Bibliotheksdatei schon vorher geschrieben (beim Einsortieren), fehlten dort die Favoriten: nachziehen
+    if (g.syncOn) Music_ExportLibrary();
 }
 static bool IsFav(const std::wstring& id) { return std::find(g.favIds.begin(), g.favIds.end(), id) != g.favIds.end(); }
 static void BuildFavRecent() {
@@ -1992,11 +2000,13 @@ static void BuildMusic() {
 
 // Listen: >= 0 Playlist, -1 alle Songs, -2 Favoriten, -3 zuletzt gespielt
 static const std::vector<int>& MusicListItems(int pl) {
+    if (pl == -4) return g.mFind;
     if (pl == -2) return g.mFav;
     if (pl == -3) return g.mRecent;
     return pl < 0 || pl >= (int)g.plItems.size() ? g.mAll : g.plItems[pl];
 }
 static std::wstring PlaylistName(int pl) {
+    if (pl == -4) return L"Suchtreffer";
     if (pl == -2) return L"Favoriten";
     if (pl == -3) return L"Zuletzt gespielt";
     return pl < 0 || pl >= (int)Music_Playlists().size() ? L"Alle Songs" : Music_Playlists()[pl].name;
@@ -2098,9 +2108,14 @@ static void LayoutMusic(int W, int pad, int y0) {
         g.jobsView = open;
     }
   // (Lautstärke sitzt jetzt unten in der Musikleiste)
-    if (g.suggestOn) {  // Erweiterung "Songvorschläge"
-        g.hits.push_back({{pad, y, pad + cw, y + S(44)}, HT::SuggestOpen, 0});
-        y += S(54);
+    bool finding = !g.query.empty();  // Bibliothekssuche: nur Treffer zeigen
+    if (!finding && g.suggestOn) {  // Knopf "Vorschläge" (3:2, so hoch wie das Feld), daneben die Suche nach neuen Songs
+        g.hits.push_back({{pad, y, pad + S(54), y + S(36)}, HT::SuggestOpen, 0});
+        g.hits.push_back({{pad + S(62), y, pad + cw, y + S(36)}, HT::YtSearch, 0});
+        y += S(46);
+    } else if (!finding) {
+        g.hits.push_back({{pad, y, pad + cw, y + S(36)}, HT::YtSearch, 0});
+        y += S(46);
     }
     for (int j = 0; j < (int)g.jobsView.size(); j++) {
         g.hits.push_back({{pad, y, pad + cw, y + S(52)}, HT::MusicJob, j});
@@ -2115,7 +2130,24 @@ static void LayoutMusic(int W, int pad, int y0) {
         int gp = S(10), tw = (cw - 2 * gp) / 3, ty = S(106), th = S(58);
         for (int k = 0; k < 3; k++) g.hits.push_back({{pad + k * (tw + gp), ty, pad + k * (tw + gp) + tw, ty + th}, HT::LibTab, k + 1});
     }
-    if (g.libTab == 2) {  // Playlists als Alben
+    if (finding) {
+        std::vector<std::wstring> words;
+        std::wstring q = Lower(g.query) + L" ";
+        for (size_t a = 0, b; (b = q.find(L' ', a)) != std::wstring::npos; a = b + 1)
+            if (b > a) words.push_back(q.substr(a, b - a));
+        g.mFind.clear();
+        for (int i : g.mAll) {  // jedes Wort muss in Titel oder Künstler vorkommen
+            std::wstring hay = Lower(Music_Songs()[i].title + L" " + Music_Songs()[i].artist);
+            if (std::all_of(words.begin(), words.end(), [&](const std::wstring& w) { return hay.find(w) != std::wstring::npos; })) g.mFind.push_back(i);
+        }
+        static const int songH[] = {54, 64, 80};
+        int rowH = RowH(songH[g.musicSize]);
+        if (g.mFind.empty()) { g.hits.push_back({{pad, y, pad + cw, y + S(40)}, HT::EditInfo, 14}); y += S(48); }
+        for (int p = 0; p < (int)g.mFind.size(); p++) {
+            g.hits.push_back({{pad, y, pad + cw, y + rowH}, HT::MRow, g.mFind[p], -4, p});
+            y += rowH + S(4);
+        }
+    } else if (g.libTab == 2) {  // Playlists als Alben
         static const int albumH[] = {72, 88, 108};
         int rowH = RowH(albumH[g.musicSize]);
         int npl = (int)Music_Playlists().size();
@@ -2407,8 +2439,9 @@ static void AddFound(int i) {  // Vorschlag oder Suchtreffer laden
     if (i < 0 || i >= (int)list.size() || list[i].added) return;
     if (!Music_ToolAvailable()) { NeedTool(); return; }
     auto& s = list[i];
-    if (s.url.empty()) Music_AddSearch(s.artist, s.title, s.seconds, !g.showSearch && g.suggestAddPl ? g.suggestFrom : std::wstring());
-    else Music_AddUrl(s.url);
+    std::wstring to = g.suggestAddPl ? g.suggestFrom : std::wstring();  // auf einer Playlist-Seite: auch Suchtreffer
+    if (s.url.empty()) Music_AddSearch(s.artist, s.title, s.seconds, to);
+    else Music_AddUrl(s.url, to);
     s.added = true;
 }
 static void TimerButton(int i) {
@@ -2567,7 +2600,7 @@ static void Layout() {
         if (!g.showSearch) g.hits.push_back({{W - pad - S(116), y, W - pad, y + S(32)}, HT::SuggestReload, 0});
         g.hits.push_back({{W - pad - S(238), y, W - pad - S(124), y + S(32)}, HT::SuggestCovers, 0});
         y += S(42);
-        if (!g.showSearch && !g.suggestFrom.empty()) {
+        if (!g.suggestFrom.empty()) {
             g.hits.push_back({{pad, y, pad + cw, y + S(32)}, HT::SuggestToPl, 0});
             y += S(42);
         }
@@ -3499,6 +3532,13 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
             Text(dc, L"CSV-Export (z. B. Exportify)", b, g.fSmall, cDim, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
             break;
         }
+        if (h.idx == 41) {
+            RECT a = {h.rc.left + S(8), h.rc.top, h.rc.right - S(70), (h.rc.top + h.rc.bottom) / 2 + S(1)};
+            RECT b = {a.left, a.bottom, a.right, h.rc.bottom};
+            Text(dc, L"Über Spielen einblenden", a, g.fText, cText, DT_LEFT | DT_BOTTOM | DT_SINGLELINE | DT_END_ELLIPSIS);
+            Text(dc, L"Per Taste; nur randlos oder im Fenster", b, g.fSmall, cDim, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
+            break;
+        }
         if (h.idx >= 36 && h.idx <= 40) {
             static const wchar_t* names[] = {L"Breite", L"Killzone (links)", L"Zum Schließen klicken", L"Klick auch außerhalb", L"Klick-Killzone"};
             Text(dc, names[h.idx - 36], {h.rc.left + S(8), h.rc.top, h.rc.right - S(104), h.rc.bottom}, g.fText, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -3638,7 +3678,7 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         break;
     }
     case HT::SetToggle: {
-        bool on = h.idx == 0 ? g.blur : h.idx == 1 ? AutostartEnabled() : h.idx == 2 ? g.onlyDesktop : h.idx == 3 ? g.fontBold
+        bool on = h.idx == 41 ? g.gameOverlay : h.idx == 0 ? g.blur : h.idx == 1 ? AutostartEnabled() : h.idx == 2 ? g.onlyDesktop : h.idx == 3 ? g.fontBold
                 : h.idx == 10 ? g.musicSrc == 0 : h.idx == 11 ? g.musicSrc == 1 : h.idx == 12 ? g.duckOn
                 : h.idx == 13 ? g.musicKeys : h.idx == 15 ? g.musicOn
                 : h.idx >= 16 && h.idx <= 19 ? Games_SourceOn(h.idx - 16) : h.idx == 20 ? g.tileCovers : h.idx == 21 ? g.songLines : h.idx == 22 ? g.appsOn : h.idx == 23 ? g.calendarOn : h.idx == 24 ? g.clickClose : h.idx == 25 ? g.clickWide : g.grabKey;
@@ -4524,11 +4564,9 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         Text(dc, L"Ähnliche Songs finden", {h.rc.left + S(50), h.rc.top, h.rc.right - S(40), h.rc.bottom}, g.fHead, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         Text(dc, L"›", {h.rc.right - S(36), h.rc.top, h.rc.right - S(10), h.rc.bottom}, g.fTitle, cDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
-    case HT::SuggestOpen:
-        FillRound(dc, h.rc, S(14), hot ? cCardHot : cCard);
-        Text(dc, L"\uE734", {h.rc.left + S(8), h.rc.top, h.rc.left + S(44), h.rc.bottom}, g.fGlyph, RGB(180, 140, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        Text(dc, L"Songvorschläge", {h.rc.left + S(50), h.rc.top, h.rc.right - S(40), h.rc.bottom}, g.fHead, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        Text(dc, L"›", {h.rc.right - S(36), h.rc.top, h.rc.right - S(10), h.rc.bottom}, g.fTitle, cDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    case HT::SuggestOpen:  // nur der Stern: für das Wort ist der Knopf zu schmal
+        FillRound(dc, h.rc, S(12), hot ? cCardHot : cCard);
+        Text(dc, L"\uE734", h.rc, g.fGlyph, RGB(180, 140, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
     case HT::LrcEdit:  // Stift, darunter "LRC"
         FillRound(dc, h.rc, S(14), hot ? cCardHot : cCard);
@@ -4686,6 +4724,7 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
             RECT tr = h.rc;
             if (h.idx == 13) { tr.left += S(14); tr.right -= S(14); }
             Text(dc, h.idx == 10 ? L"Noch keine Playlist – über das Zahnrad oben rechts anlegen"
+                     : h.idx == 14 ? L"Nichts in deiner Bibliothek gefunden"
                      : h.idx == 11 ? L"Noch keine Favoriten – tippe beim Song aufs Herz"
                      : h.idx == 13 ? L"Keine Cover gefunden. Prüfe die Internetverbindung oder ändere Titel und Künstler unten (z. B. ohne Zusätze wie „Official Video“) und such nochmal."
                                    : L"Noch nichts gespielt",
@@ -4825,6 +4864,9 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
             Text(dc, h.idx == 1 ? L"+  Neue Playlist" : L"+  Neuer Ordner", h.rc, g.fText, cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         break;
+    case HT::YtSearch:
+        DrawField(dc, h.rc, g.ytQuery, Music_ToolAvailable() ? L"Neuen Song suchen oder Link" : L"YouTube-Link einfügen", g.ytFocus);
+        break;
     case HT::SearchR:
         DrawField(dc, h.rc, g.creatingFolder ? L"" : g.query, h.idx == 1 ? L"Songs suchen" : L"Apps suchen", !g.creatingFolder);
         break;
@@ -4926,8 +4968,7 @@ static void DrawScene(HDC dc, int W, int H) {
         FillRound(dc, {pad, S(58), W - pad, S(94)}, S(12), cSearch);  // Reiter-Hintergrund
     } else {
         if (g.view == View::Music) {
-            DrawField(dc, {pad, S(58), W - pad, S(94)}, g.query,
-                      Music_ToolAvailable() ? L"Song suchen oder YouTube-Link einfügen, dann Enter" : L"YouTube-Link einfügen, dann Enter (yt-dlp wird dann geladen)", true);
+            DrawField(dc, {pad, S(58), W - pad, S(94)}, g.query, L"In deiner Bibliothek suchen", !g.ytFocus);
         } else if (g.view == View::MusicList) {
             size_t n = MusicListItems(g.curPlaylist).size();
             Text(dc, std::to_wstring(n) + (n == 1 ? L" Song" : L" Songs"), {pad + S(4), S(58), W - pad, S(94)}, g.fText, cDim, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -5745,6 +5786,15 @@ static bool FullscreenActive() {
     return st == QUNS_BUSY || st == QUNS_RUNNING_D3D_FULL_SCREEN || st == QUNS_PRESENTATION_MODE;
 }
 
+// Darf die Taste öffnen bzw. die Leiste offen bleiben? Mit "Über Spielen einblenden" nur noch beim exklusiven Vollbild nicht:
+// darüber kommt kein normales Fenster, das Spiel würde sich nur wegklappen. (Der Mausrand bleibt über Vollbild immer gesperrt.)
+static bool BlockedByFullscreen() {
+    if (!g.gameOverlay) return FullscreenActive();
+    QUERY_USER_NOTIFICATION_STATE st = QUNS_ACCEPTS_NOTIFICATIONS;
+    SHQueryUserNotificationState(&st);
+    return st == QUNS_RUNNING_D3D_FULL_SCREEN;
+}
+
 static bool OpenAllowed(HMONITOR mon) {
     HWND fg = GetForegroundWindow();
     wchar_t cls[64] = L"(keins)";
@@ -6239,6 +6289,7 @@ static void GoToPage(int p) {
 static void StartIcal();
 static void ShowView(View v, int folder = -1) {
     StopScrollAnim();
+    g.ytFocus = false;  // die zweite Suchleiste verliert den Fokus beim Seitenwechsel
     if (v == View::Calendar && (!g.icalAt || GetTickCount64() - g.icalAt > 600000)) StartIcal();
     // ohne App-Launcher führen alle Wege zu den Apps in die Bibliothek
     if (v == View::Calendar && !g.calendarOn) v = View::Folders;
@@ -6267,6 +6318,7 @@ static void LeaveNowPlaying() {
 static void OnQueryChanged() {
     g.caretOn = true;
     SetTimer(g.hwnd, T_CARET, 530, nullptr);
+    if (g.view == View::Music && !g.ytFocus) { g.scroll = 0; g.hot = -1; Refresh(); return; }  // Bibliothek filtern
     if ((MusicView() && g.view != View::MusicSettings) || g.view == View::Suggest || g.view == View::Todo) { Render(); return; }
     if (g.view == View::Settings || g.view == View::MusicSettings) {
         if (!g.creatingFolder) g.scrollR = 0;
@@ -8423,7 +8475,10 @@ static void Activate(int hitIdx, bool right) {
         }
         break;
     case HT::SetToggle:
-        if (h.idx == 0) {
+        if (h.idx == 41) {
+            g.gameOverlay = !g.gameOverlay;
+            IniSet(L"Einstellungen", L"UeberSpielen", g.gameOverlay ? L"1" : L"0");
+        } else if (h.idx == 0) {
             g.blur = !g.blur;
             IniSet(L"Einstellungen", L"Unschaerfe", g.blur ? L"1" : L"0");
             if (g.blur) Recapture();
@@ -8897,6 +8952,7 @@ static void Activate(int hitIdx, bool right) {
 
 static std::wstring& EditTarget() {
     if (g.view == View::SongEdit) return g.editField == 2 ? g.editArtist : g.editTitle;
+    if (g.view == View::Music && g.ytFocus) return g.ytQuery;
     return g.query;
 }
 
@@ -9119,6 +9175,7 @@ static void OnKeyDown(WPARAM vk) {
         if (g.view == View::SongEdit) LeaveSongEdit();
         else if (g.view == View::NowPlaying) LeaveNowPlaying();
         else if (g.namingFor >= 0 || g.creatingFolder) CancelNaming();
+        else if (g.view == View::Music && g.ytFocus) { g.ytFocus = false; g.ytQuery.clear(); Render(); }
         else if (g.view == View::Music && g.query.empty() && g.libTab != 0) { g.libTab = 0; g.scroll = 0; Refresh(); }
         else if (!g.query.empty()) { g.query.clear(); OnQueryChanged(); }
         else if (g.view == View::MusicList || g.view == View::MusicSettings) ShowView(View::Music);
@@ -9145,19 +9202,24 @@ static void OnKeyDown(WPARAM vk) {
                 g.query.clear();
                 Refresh();
             }
+        } else if (g.view == View::Music && !g.ytFocus && AsLink(g.query).empty()) {
+            if (!g.query.empty() && !g.mFind.empty()) PlayList(-4, 0);  // Enter spielt den ersten Treffer
         } else if (g.view == View::Music || g.view == View::Suggest) {
-            std::wstring u = g.query;
+            std::wstring& box = g.view == View::Music && g.ytFocus ? g.ytQuery : g.query;
+            std::wstring u = box;
             if (!u.empty()) {
-                if (!AsLink(u).empty()) g.query.clear();  // ein Suchbegriff bleibt zum Ändern stehen
+                if (!AsLink(u).empty()) box.clear();  // ein Suchbegriff bleibt zum Ändern stehen
                 if (!AsLink(u).empty()) QueueLink(u);
                 else if (!Music_ToolAvailable()) NeedTool();
                 else if (!g.searchBusy) {  // kein Link: auf YouTube suchen
                     Music_PlayPreview(L"");
                     g.previewing = -1;
+                    if (g.view == View::Music) { g.suggestFrom.clear(); g.suggestIds.clear(); g.suggestions.clear(); g.suggestDone = false; }
                     g.showSearch = g.searchBusy = true;
                     g.found.clear();
                     Music_Search(u);
                     ShowView(View::Suggest);
+                    g.query = u;  // dort oben weiter änderbar
                     return;
                 }
                 Refresh();
@@ -9265,7 +9327,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 int limit = g.clickWide ? std::max(zone, g.monLeft + g.monW * g.clickZone / 100) : zone;
                 if (pt.x < limit && pt.x < g.xShown) { CloseBar(L"Klick in die Killzone"); return 0; }
             }
-            if (++g.watchTick % 10 == 0 && FullscreenActive()) CloseBar(L"Vollbild");
+            if (++g.watchTick % 10 == 0 && BlockedByFullscreen()) CloseBar(L"Vollbild");
         } else if (wp == T_CARET) {
             g.caretOn = !g.caretOn;
             if (g.open && !g.closing && TypingAllowed()) Render();
@@ -9741,7 +9803,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g.ctlKey[4] == VK_OEM_MINUS) RegisterHotKey(hwnd, 9, 0, VK_SUBTRACT);
         }
         // Vollbild-Spiel, oder man tippt gerade im Claude-Chat oder Songtext-Editor: Ende-Taste normal weiterreichen
-        if ((!g.open && FullscreenActive()) || (g.open && (Chat_IsOwnWindow(GetForegroundWindow()) || lrced::IsEditor(GetForegroundWindow())))) {
+        if (!g.open && g.gameOverlay && !BlockedByFullscreen()) ClipCursor(nullptr);  // Spiele sperren die Maus gern ein
+        if ((!g.open && BlockedByFullscreen()) || (g.open && (Chat_IsOwnWindow(GetForegroundWindow()) || lrced::IsEditor(GetForegroundWindow())))) {
             // Spiel/Video im Vollbild: Taste nicht schlucken, sondern ans Spiel weiterreichen (Loslassen kommt dort von selbst an)
             sHoldPassed = true;
             UnregisterHotKey(hwnd, 1);
@@ -10056,7 +10119,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             HT t = g.hot >= 0 && g.hot < (int)g.hits.size() ? g.hits[g.hot].type : HT::None;
             bool passive = t == HT::None || t == HT::SetCard || t == HT::SetFolderHead || t == HT::SetDrop ||
                            t == HT::SetSection || t == HT::SetRowLabel || t == HT::Pane || t == HT::PaneTitle || t == HT::MusicBar;
-            bool text = t == HT::SearchR || t == HT::EditField || (t == HT::NewFolder && g.creatingFolder) || (g.textDrag);
+            bool text = t == HT::SearchR || t == HT::YtSearch || t == HT::EditField || (t == HT::NewFolder && g.creatingFolder) || (g.textDrag);
             bool move = g.dragging || t == HT::SetAppRow || t == HT::AllAppRow || t == HT::PlSongRow || t == HT::AllSongRow || (t == HT::FavSlot && g.hits[g.hot].idx >= 0);
             SetCursor(LoadCursorW(nullptr, move ? IDC_SIZEALL : text ? IDC_IBEAM : passive ? IDC_ARROW : IDC_HAND));
             return TRUE;
@@ -10180,6 +10243,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (g.pressed >= 0 && g.hits[g.pressed].type == HT::EditField && g.editField != g.hits[g.pressed].idx) {
             g.editField = g.hits[g.pressed].idx;  // anderes Feld: erst aktivieren, dann Schreibmarke setzen
             Render();
+        }
+        if (g.view == View::Music) {
+            bool yt = g.pressed >= 0 && g.pressed < (int)g.hits.size() && g.hits[g.pressed].type == HT::YtSearch;
+            bool top = pt.y >= S(58) && pt.y < S(94);
+            if ((yt && !g.ytFocus) || (!yt && top && g.ytFocus)) { g.ytFocus = yt; Render(); }
         }
         if (TypingAllowed() && PtInRect(&g.activeField, pt)) {
             SyncCaret();

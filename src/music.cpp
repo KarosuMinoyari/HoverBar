@@ -47,6 +47,13 @@ namespace wmc = winrt::Windows::Media::Core;
 
 static HWND g_notify = nullptr;
 static std::vector<Song> g_songs;
+static std::vector<std::wstring> g_listIds;  // Warteschlange des Players
+static bool OrganizeSongs();                 // Sync-Ordner: ein Ordner je Song
+static std::wstring BaseNameOf(const std::wstring& p);
+static bool DirectlyIn(const std::wstring& file, const std::wstring& dir);
+static std::wstring LibraryFile();
+static bool InSongFolder(const std::wstring& file, const std::wstring& root);
+static void DeleteCoverCopies(const std::wstring& dir, const std::wstring& id, const std::wstring& keep);
 static std::vector<Playlist> g_playlists;
 static bool g_loaded = false;
 
@@ -59,7 +66,11 @@ static std::wstring KnownFolder(REFKNOWNFOLDERID id) {
     CoTaskMemFree(p);
     return s;
 }
+#ifdef HB_TEST_DATADIR
+static std::wstring DataDir() { return HB_TEST_DATADIR; }  // Probelauf (tests\folders_test.cpp)
+#else
 static std::wstring DataDir() { return KnownFolder(FOLDERID_RoamingAppData) + L"\\HoverBar"; }
+#endif
 static std::wstring CoverDir() { return DataDir() + L"\\covers"; }
 static std::wstring LibraryFile() { return DataDir() + L"\\musik.txt"; }
 static std::wstring ToolPath() { return KnownFolder(FOLDERID_LocalAppData) + L"\\HoverBar\\tools\\yt-dlp.exe"; }
@@ -81,6 +92,7 @@ void Music_SetFolder(const std::wstring& folder) {
 static std::wstring LrcPath(const std::wstring& mp3) {
     size_t slash = mp3.find_last_of(L'\\'), dot = mp3.find_last_of(L'.');
     std::wstring dir = mp3.substr(0, slash), base = mp3.substr(slash + 1, dot > slash ? dot - slash - 1 : std::wstring::npos);
+    if (InOwnFolder(mp3)) return dir + L"\\" + base + L".lrc";
     std::wstring neu = dir + L"\\Songtexte\\" + base + L".lrc", alt = dir + L"\\" + base + L".lrc";
     if (GetFileAttributesW(alt.c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(neu.c_str()) == INVALID_FILE_ATTRIBUTES) {
         CreateDirectoryW((dir + L"\\Songtexte").c_str(), nullptr);
@@ -96,6 +108,21 @@ static void MoveLyricsAlong(const std::wstring& oldMp3, const std::wstring& newM
         MoveFileExW(o.c_str(), n.c_str(), MOVEFILE_COPY_ALLOWED);
     }
 }
+static bool InSongFolder(const std::wstring& file, const std::wstring& root) {  // <root>\<Song>\<Datei>
+    if (!InOwnFolder(file) || file.size() <= root.size() + 1 || _wcsnicmp(file.c_str(), root.c_str(), root.size()) || file[root.size()] != L'\\') return false;
+    return file.find(L'\\', root.size() + 1) == file.find_last_of(L'\\');
+}
+// Cover-Kopien eines Songs (<ID>.jpg, <ID>_….jpg) in dir löschen, außer [keep]
+static void DeleteCoverCopies(const std::wstring& dir, const std::wstring& id, const std::wstring& keep) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\" + id + L"*.jpg").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        std::wstring n = fd.cFileName;
+        if (n != keep && (n == id + L".jpg" || n.rfind(id + L"_", 0) == 0)) DeleteFileW((dir + L"\\" + n).c_str());
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
 // vorhandene Songs in den Song-Ordner verschieben; liefert die Anzahl verschobener Dateien
 int Music_MoveSongsToFolder() {
     std::wstring dir = Music_Folder();
@@ -105,6 +132,7 @@ int Music_MoveSongsToFolder() {
         std::wstring name = s.file.substr(s.file.find_last_of(L'\\') + 1);
         std::wstring dst = dir + L"\\" + name;
         if (_wcsicmp(dst.c_str(), s.file.c_str()) == 0 || GetFileAttributesW(s.file.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        if (InSongFolder(s.file, dir)) continue;
         for (int n = 2; GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES; n++)
             dst = dir + L"\\" + name.substr(0, name.size() - 4) + L" (" + std::to_wstring(n) + L")" + PathFindExtensionW(name.c_str());
         if (MoveFileExW(s.file.c_str(), dst.c_str(), MOVEFILE_COPY_ALLOWED)) {  // auch auf andere Laufwerke
@@ -551,6 +579,13 @@ void Music_Init(HWND notify) {
         }
         if (f[0] == L"S" && f.size() >= 8) {
             Song s{f[1], f[2], f[3], f[4], f[5], f[6], _wtoi(f[7].c_str()), f.size() >= 9 ? _wtoi(f[8].c_str()) : 0};
+            if (GetFileAttributesW(s.file.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                size_t slash = s.file.find_last_of(L'\\'), dot = s.file.find_last_of(L'.');
+                if (slash != std::wstring::npos && dot != std::wstring::npos && dot > slash) {
+                    std::wstring moved = s.file.substr(0, slash) + L"\\" + SongFolderName(s.file.substr(slash + 1, dot - slash - 1)) + s.file.substr(slash);
+                    if (GetFileAttributesW(moved.c_str()) != INVALID_FILE_ATTRIBUTES) s.file = moved;
+                }
+            }
             // fehlt nur die Datei, ist der Song gelöscht; fehlt der ganze Ordner (Stick, Netzlaufwerk), bleibt er bis zum nächsten Mal
             std::wstring dir = s.file.substr(0, s.file.find_last_of(L'\\'));
             if (GetFileAttributesW(s.file.c_str()) != INVALID_FILE_ATTRIBUTES || GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES)
@@ -562,6 +597,7 @@ void Music_Init(HWND notify) {
             g_playlists.push_back(p);
         }
     }
+    if (OrganizeSongs()) Music_Save();
 }
 
 std::vector<Song>& Music_Songs() { return g_songs; }
@@ -574,6 +610,7 @@ int Music_Find(const std::wstring& id) {
 }
 
 void Music_Save() {
+    OrganizeSongs();
     std::wstring out;
     for (auto& s : g_songs)
         out += L"S\t" + Clean(s.id) + L"\t" + Clean(s.file) + L"\t" + Clean(s.title) + L"\t" + Clean(s.artist) + L"\t" +
@@ -614,6 +651,12 @@ void Music_Delete(const std::wstring& id) {
     PlayerState ps = Player_State();
     if (ps.active && ps.songId == id) Player_Stop();
     DeleteFileW(g_songs[i].file.c_str());
+    if (InOwnFolder(g_songs[i].file)) {  // Songtext und Cover-Kopie gehören nur zu diesem Song; ein leerer Ordner verschwindet
+        std::wstring dir = g_songs[i].file.substr(0, g_songs[i].file.find_last_of(L'\\'));
+        DeleteFileW(LrcPath(g_songs[i].file).c_str());
+        DeleteCoverCopies(dir, id, L"");
+        RemoveDirectoryW(dir.c_str());
+    }
     DropUndo(id);
     if (g_songs[i].cover.find(CoverDir()) == 0) DeleteFileW(g_songs[i].cover.c_str());
     g_songs.erase(g_songs.begin() + i);
@@ -1010,6 +1053,7 @@ static DWORD WINAPI JobThread(LPVOID) {
             s.playlist = job.playlist;
             if (!id.empty()) s.url = L"https://youtu.be/" + id;
         }
+        if (!job.playlist.empty()) s.playlist = job.playlist;  // auch bei einem direkt gewählten Suchtreffer
         CreateDirectoryW(Music_Folder().c_str(), nullptr);
         std::wstring base = Music_Folder() + L"\\" + SafeFileName(s.artist.empty() ? s.title : s.artist + L" - " + s.title);
         // Reparatur: Dateiname bleibt, HoverMusic erkennt seinen Download am "[yt ID]" darin
@@ -1063,8 +1107,9 @@ static DWORD WINAPI JobThread(LPVOID) {
 bool Music_ToolAvailable() { return GetFileAttributesW(ToolPath().c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 static void QueueJob(const DownloadJob& j);
-void Music_AddUrl(const std::wstring& url) {
+void Music_AddUrl(const std::wstring& url, const std::wstring& playlist) {
     DownloadJob j;
+    j.playlist = playlist;
     j.url = Trim(url);
     j.title = j.url;
     QueueJob(j);
@@ -1176,7 +1221,6 @@ void Music_AddToPlaylist(const std::wstring& name, const std::wstring& id) {
 
 static wmp::MediaPlayer g_player{nullptr};
 static wmp::MediaPlaybackList g_list{nullptr};
-static std::vector<std::wstring> g_listIds;
 static double g_volume = 0.8;
 static bool g_eqOn = false, g_listEq = false;  // Equalizer an; läuft die aktuelle Liste schon durch ihn?
 static double g_pendingSeek = -1;              // nach dem Neuaufbau der Liste an diese Stelle springen
@@ -1934,6 +1978,40 @@ static bool DirectlyIn(const std::wstring& file, const std::wstring& dir) {
            file.find(L'\\', dir.size() + 1) == std::wstring::npos;
 }
 
+// Musik-Sync: jede lose Datei im Sync-Ordner bekommt ihren eigenen Ordner (Name wie die Datei), der Songtext zieht mit.
+// Nur Umbenennen innerhalb des Ordners, nichts wird überschrieben. Was der Player gerade in der Warteschlange hat, kommt später dran.
+static bool OrganizeSongs() {
+    if (!g_syncExport) return false;
+    std::wstring root = Music_Folder();
+    bool moved = false, backedUp = false;
+    for (auto& s : g_songs) {
+        if (!DirectlyIn(s.file, root) || GetFileAttributesW(s.file.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        if (std::find(g_listIds.begin(), g_listIds.end(), s.id) != g_listIds.end()) continue;
+        std::wstring name = BaseNameOf(s.file);
+        size_t dot = name.find_last_of(L'.');
+        if (dot == std::wstring::npos) continue;
+        std::wstring dir = root + L"\\" + SongFolderName(name.substr(0, dot)), target = dir + L"\\" + name;
+        if (target.size() >= MAX_PATH - 5 || GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES) continue;
+        if (!backedUp) {  // Stand der Bibliothek vor dem ersten Einsortieren aufheben
+            CopyFileW(LibraryFile().c_str(), (DataDir() + L"\\musik.vor-ordnern.txt").c_str(), TRUE);
+            backedUp = true;
+        }
+        std::wstring lyrics = LrcPath(s.file);
+        bool made = CreateDirectoryW(dir.c_str(), nullptr) != FALSE;
+        if (!MoveFileExW(s.file.c_str(), target.c_str(), 0)) {  // in Benutzung o. Ä.: so lassen
+            if (made) RemoveDirectoryW(dir.c_str());
+            continue;
+        }
+        s.file = target;
+        MoveFileExW(lyrics.c_str(), LrcPath(target).c_str(), 0);  // ohne Songtext schlägt das einfach fehl
+        moved = true;
+    }
+    if (moved) {  // nur wenn leer
+        RemoveDirectoryW((root + L"\\Songtexte").c_str());
+    }
+    return moved;
+}
+
 // <Song-Ordner>\HoverBar-Bibliothek.json: alle Songs (relativer Dateiname, Titel, Künstler, Länge, Cover), Playlists, Favoriten.
 // Nur Songs, die wirklich im Ordner liegen, werden aufgeführt. Cover werden nach <Song-Ordner>\Cover\ kopiert.
 bool Music_ExportLibrary() {
@@ -1943,24 +2021,33 @@ bool Music_ExportLibrary() {
     std::string songs;
     std::vector<std::wstring> listed;
     for (auto& s : g_songs) {
-        if (!DirectlyIn(s.file, dir) || GetFileAttributesW(s.file.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        bool own = InSongFolder(s.file, dir);
+        if ((!own && !DirectlyIn(s.file, dir)) || GetFileAttributesW(s.file.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        std::wstring songDir = s.file.substr(0, s.file.find_last_of(L'\\'));
+        std::wstring rel = own ? BaseNameOf(songDir) + L"/" : std::wstring();
         std::wstring cover;
         if (!s.cover.empty() && GetFileAttributesW(s.cover.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            std::wstring cn = BaseNameOf(s.cover), dst = coverDir + L"\\" + cn;
+            std::wstring cn = BaseNameOf(s.cover), dst = (own ? songDir : coverDir) + L"\\" + cn;
             if (GetFileAttributesW(dst.c_str()) == INVALID_FILE_ATTRIBUTES) {
-                CreateDirectoryW(coverDir.c_str(), nullptr);
+                if (!own) CreateDirectoryW(coverDir.c_str(), nullptr);
                 CopyFileW(s.cover.c_str(), dst.c_str(), TRUE);
             }
-            if (GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) cover = L"Cover/" + cn;
+            if (GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                cover = (own ? rel : std::wstring(L"Cover/")) + cn;
+                if (own) {  // alte Kopien dieses Songs entfernen, auch die früheren im gemeinsamen Cover-Ordner
+                    DeleteCoverCopies(songDir, s.id, cn);
+                    DeleteCoverCopies(coverDir, s.id, L"");
+                }
+            }
         }
         std::wstring lyrics;  // Songtext (.lrc) neben der MP3, falls vorhanden
         {
             std::wstring lf = LrcPath(s.file);
             if (GetFileAttributesW(lf.c_str()) != INVALID_FILE_ATTRIBUTES)
-                lyrics = (DirectlyIn(lf, dir) ? L"" : L"Songtexte/") + BaseNameOf(lf);
+                lyrics = (own ? rel : DirectlyIn(lf, dir) ? std::wstring() : std::wstring(L"Songtexte/")) + BaseNameOf(lf);
         }
         if (!songs.empty()) songs += ",\n";
-        songs += "    {\"id\":\"" + JsonEsc(s.id) + "\",\"file\":\"" + JsonEsc(BaseNameOf(s.file)) + "\",\"title\":\"" + JsonEsc(s.title) +
+        songs += "    {\"id\":\"" + JsonEsc(s.id) + "\",\"file\":\"" + JsonEsc(rel + BaseNameOf(s.file)) + "\",\"title\":\"" + JsonEsc(s.title) +
                  "\",\"artist\":\"" + JsonEsc(s.artist) + "\",\"duration\":" + std::to_string(s.duration) + ",\"plays\":" + std::to_string(s.plays) + ",\"cover\":\"" + JsonEsc(cover) +
                  "\",\"lyrics\":\"" + JsonEsc(lyrics) + "\",\"url\":\"" + JsonEsc(s.url) + "\"}";
         listed.push_back(s.id);
@@ -2226,7 +2313,7 @@ static DWORD WINAPI SyncThread(LPVOID p) {
     SetSyncStatus(1, 0, total, L"Verschiebe Songs …");
     for (auto& s : prm->songs) {
         const std::wstring& file = s.second;
-        if (!DirectlyIn(file, prm->dir) && GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (!DirectlyIn(file, prm->dir) && !InSongFolder(file, prm->dir) && GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES) {
             std::wstring name = BaseNameOf(file), dst = prm->dir + L"\\" + name;
             for (int n = 2; GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES; n++)
                 dst = prm->dir + L"\\" + name.substr(0, name.size() - 4) + L" (" + std::to_wstring(n) + L")" + PathFindExtensionW(name.c_str());

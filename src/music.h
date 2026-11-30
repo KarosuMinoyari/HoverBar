@@ -103,7 +103,7 @@ int Music_MoveSongsToFolder();                       // vorhandene Songs dorthin
 int Music_Find(const std::wstring& id);  // Index in Music_Songs() oder -1
 
 // ---- YouTube -> MP3
-void Music_AddUrl(const std::wstring& url);
+void Music_AddUrl(const std::wstring& url, const std::wstring& playlist = L"");
 std::vector<DownloadJob> Music_Jobs();
 void Music_ClearFinishedJobs();
 bool Music_ToolAvailable();

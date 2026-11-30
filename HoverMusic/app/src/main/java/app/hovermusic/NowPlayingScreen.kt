@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -151,10 +152,12 @@ fun NowPlayingScreen(vm: MusicViewModel, onClose: () -> Unit) {
         // Steuerung: Zurück/Play/Weiter
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.previous() }, modifier = Modifier.size(52.dp)) { Icon(HmIcons.Previous, "Zurück", Modifier.size(32.dp)) }
+            Spacer(Modifier.width(28.dp))
             IconButton(
                 onClick = { vm.togglePlay() },
                 modifier = Modifier.size(68.dp).clip(CircleShape).background(Color(0xFFEDEDF2)),
             ) { Icon(if (playing) HmIcons.Pause else HmIcons.Play, if (playing) "Pause" else "Play", Modifier.size(36.dp), tint = Color(0xFF14141A)) }
+            Spacer(Modifier.width(28.dp))
             IconButton(onClick = { vm.next() }, modifier = Modifier.size(52.dp)) { Icon(HmIcons.Next, "Weiter", Modifier.size(32.dp)) }
         }
         Spacer(Modifier.height(79.dp))  // Bedienung etwa 1 cm höher

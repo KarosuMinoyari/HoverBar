@@ -7,7 +7,7 @@ Eine Leiste am rechten Bildschirmrand für Windows: Maus an den Rand halten (ode
 ### HoverBar (Windows)
 
 **Apps**
-- Leiste am rechten Rand, per Maus oder Taste; Apps in Ordnern, Suche durch Lostippen, Startseite mit Favoriten und Links
+- Leiste am rechten Rand, per Maus oder Taste (auf Wunsch per Taste auch über Spielen im randlosen oder Fenster-Modus); Apps in Ordnern, Suche durch Lostippen, Startseite mit Favoriten und Links
 - Spieleordner mit Größe, Spielzeit und „zuletzt gespielt“ (Steam, Epic, Riot, eigene Messung)
 - Alle Apps mit Größe und Arbeitsspeicher, laufende beenden
 
@@ -17,7 +17,7 @@ Eine Leiste am rechten Bildschirmrand für Windows: Maus an den Rand halten (ode
 - Spotify-Playlist übernehmen (CSV-Export)
 - Songs bearbeiten (Titel, Künstler, Cover) und verlustfrei schneiden
 - Tastensteuerung (anpassbar), leiser bei Videos, wahlweise Spotify steuern
-- Musik-Sync über einen Cloud-Ordner aufs Handy
+- Musik-Sync über einen Cloud-Ordner aufs Handy (jeder Song mit Cover und Songtext in einem eigenen Ordner)
 
 **Erweiterungen**
 - Kalender (auch Google-Kalender per iCal-Link, nur lesen), To-do-Liste, Timer
@@ -109,7 +109,7 @@ Optional unter Zahnrad → Erweiterungen → *Musik-Sync*. Legt deine Songs, Cov
 ```json
 {
   "format": "HoverBar-Bibliothek", "version": 1, "updated": "2026-11-25T12:30:00",
-  "songs": [ {"id":"…","file":"Name.mp3","title":"…","artist":"…","duration":156,"plays":3,"cover":"Cover/….jpg","lyrics":"Songtexte/Name.lrc","url":"https://…"} ],
+  "songs": [ {"id":"…","file":"Name/Name.mp3","title":"…","artist":"…","duration":156,"plays":3,"cover":"Name/….jpg","lyrics":"Name/Name.lrc","url":"https://…"} ],
   "playlists": [ {"name":"…","songs":["id", …]} ],
   "favorites": ["id", …]
 }
@@ -117,7 +117,7 @@ Optional unter Zahnrad → Erweiterungen → *Musik-Sync*. Legt deine Songs, Cov
 
 `file` und `cover` sind relativ zum Ordner. Aufgeführt werden nur Songs, die wirklich im Ordner liegen.
 - **Handy verbinden (QR-Code):** Nach dem Einrichten (und jederzeit über den Knopf „Handy verbinden“) zeigt HoverBar einen QR-Code. Er enthält einen Link auf die HoverMusic-Downloadseite (die normale Handy-Kamera führt also zur App) und dahinter, nach `#hm=`, die Einrichtung als Base64-JSON: `{"v":1,"cloud":"MEGA","folder":"HoverBar-Musik","pkg":"<Android-Paket der Cloud-App>","parent":"<Ordner davor>"}`. Keine Zugangsdaten und keine Pfade vom PC. HoverMusic liest den Code und führt durch die Cloud-App und die Ordnerwahl.
-- **Ordner:** Songtexte liegen in `Songtexte/`, Cover in `Cover/`. Änderungen vom Handy (`HoverMusic-Aenderungen.txt`) übernimmt HoverBar beim nächsten Öffnen.
+- **Ordner:** Jeder Song hat einen eigenen Ordner mit Datei, Cover und Songtext. Änderungen vom Handy (`HoverMusic-Aenderungen.txt`) übernimmt HoverBar beim nächsten Öffnen.
 - **Ausschalten:** Die Songs bleiben im Cloud-Ordner, nur die Bibliotheksdatei wird nicht mehr gepflegt.
 - **Tests:** `HoverBar.exe --musiksync <Ordner>` richtet den Sync ohne Rückfragen in einem beliebigen Ordner ein, `--musiksync-aus` schaltet ihn ab (bei laufender HoverBar). `--qrtest <Datei>` schreibt QR-Beispiele (HoverMusic dekodiert sie in den Unit-Tests mit ZXing), `--qrfenster` zeigt das QR-Fenster mit Beispieldaten.
 
