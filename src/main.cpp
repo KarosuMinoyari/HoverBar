@@ -237,7 +237,7 @@ enum class HT {
     // Musik
     MusicJob, MusicEmpty, MCard, MTile, MMore, MPlayAll, MRow, PlHead, PlUp, PlDown, PlDelete, PlDrop, PlSongRow,
     AllSongRow, AllSongAdd, AllSongEdit, MusicOpen, MProgress, EditCover, EditBtn, EditInfo, CoverPick, EditLabel, EditField,
-    MAlbum, VolIcon, MusicManage, MSize, MSort, GrabKeyBtn, MReload, TimerWheel, TimerShow, TimerBtn, CtlKeyBtn, ImportBtn, SuggestRow, SuggestAdd, SuggestInfo, SuggestReload, SuggestCovers, TodoRow, TodoDel, CalSync, TutorialOpen, TutCard, TutBtn, TutSetting, InfoLink, InfoText, LrcEdit, EqBtn, SuggestOpen, NpEdit, PlSuggest, SuggestToPl, YtSearch
+    MAlbum, VolIcon, MusicManage, MSize, MSort, GrabKeyBtn, MReload, TimerWheel, TimerShow, TimerBtn, CtlKeyBtn, ImportBtn, SuggestRow, SuggestAdd, SuggestInfo, SuggestReload, SuggestCovers, TodoRow, TodoDel, CalSync, TutorialOpen, TutCard, TutBtn, TutSetting, InfoLink, InfoText, LrcEdit, EqBtn, SuggestOpen, NpEdit, PlSuggest, SuggestToPl, YtSearch, PlugGroup
 };
 struct Hit {
     RECT rc;
@@ -532,6 +532,7 @@ struct State {
     int ctlCapture = -1;                         // wartet auf die neue Taste für diese Funktion
     bool calendarOn = true;                      // Erweiterung "Kalender"
     unsigned plugOpen = 0;                       // aufgeklappte Karten im Reiter "Erweiterungen" (Bit je Karte)
+    unsigned plugGroups = 0;   // aufgeklappte Gruppen der Erweiterungen: Bit 0 Musik, Bit 1 Organisation
     ULONGLONG updateCheckAt = 0;                 // letzte automatische Update-Suche
     std::wstring updateOffered;                  // diese Version wurde schon angeboten
     bool updateAccepted = false;
@@ -1754,27 +1755,37 @@ static void LayoutSuggested(int W, int pad, int y0) {
         if (on) g.hits.push_back({{pad + cw - S(16) - 2 * bw - S(10), by6, pad + cw - S(16) - bw - S(10), by6 + bh}, HT::PlugBtn, id + 1});
         y += h6 + S(12);
     }
-    // eingeklappte Karten: nur Kopfzeile, ihre Knöpfe weglassen und alles darunter nachrücken
+    // Karten neu anordnen: eingeklappte nur mit Kopfzeile; Musik- und Organisations-Erweiterungen stehen in je einer Gruppe
     {
-        std::vector<Hit> folded;
-        int up = 0, closed = S(72);
-        bool open = true;
-        for (size_t i = first; i < g.hits.size(); i++) {
-            Hit h = g.hits[i];
-            if (h.type == HT::PlugCard) {
-                open = (g.plugOpen & (1u << h.idx)) != 0;
-                OffsetRect(&h.rc, 0, -up);
-                if (!open) {
-                    up += h.rc.bottom - h.rc.top - closed;
-                    h.rc.bottom = h.rc.top + closed;
-                }
-            } else if (!open) continue;
-            else OffsetRect(&h.rc, 0, -up);
-            folded.push_back(h);
-        }
+        std::vector<Hit> all(g.hits.begin() + first, g.hits.end());
         g.hits.resize(first);
-        g.hits.insert(g.hits.end(), folded.begin(), folded.end());
-        y -= up;
+        y = y0;
+        auto place = [&](int card) {
+            bool open = (g.plugOpen & (1u << card)) != 0, in = false;
+            int top = 0, height = 0;
+            for (Hit h : all) {
+                if (h.type == HT::PlugCard) {
+                    in = h.idx == card;
+                    if (!in) continue;
+                    top = h.rc.top;
+                    height = open ? h.rc.bottom - h.rc.top : S(72);
+                    h.rc.bottom = h.rc.top + height;
+                } else if (!in || !open) continue;
+                OffsetRect(&h.rc, 0, y - top);
+                g.hits.push_back(h);
+            }
+            y += height + S(12);
+        };
+        place(0);  // WizTree
+        place(1);  // Claude
+        static const int cards[2][4] = {{2, 4, 7, 8}, {3, 5, 6, -1}};  // Musik-Sync, Vorschläge, Equalizer, Songtext-Editor | Timer, Kalender, To-do
+        for (int group = 0; group < 2; group++) {
+            g.hits.push_back({{pad, y, pad + cw, y + S(56)}, HT::PlugGroup, group});
+            y += S(68);
+            if (g.plugGroups & (1u << group))
+                for (int card : cards[group])
+                    if (card >= 0) place(card);
+        }
     }
     g.contentH = y - y0;
 }
@@ -2551,6 +2562,8 @@ static void Layout() {
             g.hits.push_back({{pad, y, pad + cw, y + S(96)}, HT::InfoText, 0});
             y += S(108);
             g.hits.push_back({{pad, y, pad + cw, y + S(44)}, HT::InfoLink, 0});  // GitHub
+            y += S(54);
+            g.hits.push_back({{pad, y, pad + cw, y + S(44)}, HT::InfoLink, 2});  // Songordner
             y += S(54);
             if (HB_COFFEE[0]) {
                 g.hits.push_back({{pad, y, pad + cw, y + S(44)}, HT::InfoLink, 1});
@@ -3429,7 +3442,7 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
         break;
     case HT::InfoLink:
         FillRound(dc, h.rc, S(22), h.idx == 1 ? (hot ? RGB(255, 225, 90) : RGB(255, 205, 40)) : hot ? cHover : cCard);
-        Text(dc, h.idx == 0 ? L"GitHub öffnen" : L"Buy me a coffee", h.rc, g.fHead, h.idx == 1 ? RGB(30, 30, 30) : cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, h.idx == 0 ? L"GitHub öffnen" : h.idx == 2 ? L"Songordner öffnen" : L"Buy me a coffee", h.rc, g.fHead, h.idx == 1 ? RGB(30, 30, 30) : cText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         break;
     case HT::TutBtn: {
         bool main = h.idx == 1;
@@ -3774,6 +3787,16 @@ static void DrawHit(HDC dc, const Hit& h, bool hot, int cardHot) {
              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         break;
+    case HT::PlugGroup: {  // Überschrift einer Gruppe, auf- und zuklappbar
+        bool open = (g.plugGroups & (1u << h.idx)) != 0;
+        int have = h.idx == 0 ? (int)g.syncOn + (int)g.suggestOn + (int)g.eqOn + (int)g.lrcOn : (int)g.timerOn + (int)g.calendarOn + (int)g.todoOn;
+        FillRound(dc, h.rc, S(14), hot ? cCardHot : cSearch);
+        Text(dc, h.idx == 0 ? L"Musik" : L"Organisation", {h.rc.left + S(18), h.rc.top, h.rc.right - S(130), h.rc.bottom}, g.fHead, cText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, std::to_wstring(have) + L" von " + std::to_wstring(h.idx == 0 ? 4 : 3), {h.rc.right - S(130), h.rc.top, h.rc.right - S(52), h.rc.bottom}, g.fSmall, cDim,
+             DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, open ? L"\uE70E" : L"\uE70D", {h.rc.right - S(48), h.rc.top, h.rc.right - S(14), h.rc.bottom}, g.fGlyph, cDim, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        break;
+    }
     case HT::PlugCard: {  // Erweiterung: Beschreibung, Lizenz, Stand
         {
             static const wchar_t* names[] = {L"WizTree – Speicherbelegung", L"Claude – KI-Chat", L"Musik-Sync – Musik aufs Handy", L"Timer", L"Songvorschläge", L"Kalender", L"To-do-Liste", L"Equalizer", L"Songtext-Editor"};
@@ -5967,6 +5990,7 @@ static void FinishClose() {
     g.reload = 0;
     g.ctlCapture = -1;
     g.plugOpen = 0;  // beim nächsten Öffnen wieder alle eingeklappt
+    g.plugGroups = 0;
     CommitZone();
     if (g.grabCapture) { g.grabCapture = false; RegisterGrabKey(); }  // Aufnahme abgebrochen
     g.pausedMinutes = 0;
@@ -8180,7 +8204,11 @@ static void Activate(int hitIdx, bool right) {
         Refresh();
         break;
     case HT::InfoLink:
-        OpenLink(h.idx == 0 ? HB_GITHUB : HB_COFFEE);
+        if (h.idx == 2) {
+            SHCreateDirectoryExW(nullptr, Music_Folder().c_str(), nullptr);
+            ShellExecuteW(nullptr, L"open", Music_Folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            CloseBar(L"Songordner");
+        } else OpenLink(h.idx == 0 ? HB_GITHUB : HB_COFFEE);
         break;
     case HT::TutorialOpen:
         g.tutorialPage = 0;
@@ -8831,6 +8859,10 @@ static void Activate(int hitIdx, bool right) {
     case HT::CalDay:
         g.calSel = h.idx;
         if (h.f == 1) { g.calY = h.idx / 10000; g.calM = h.idx / 100 % 100; }  // Tag aus Nachbarmonat: dorthin blättern
+        Refresh();
+        break;
+    case HT::PlugGroup:
+        g.plugGroups ^= 1u << h.idx;
         Refresh();
         break;
     case HT::PlugCard:  // auf- und zuklappen
