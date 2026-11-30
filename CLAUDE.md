@@ -38,4 +38,4 @@ Nie direkt aus Claude starten (MSIX-Virtualisierung, siehe Memory). Die Shell vo
 
 ## Offen
 - Schnitte spielen am Handy beim normalen Abspielen nicht nahtlos (Sprung per 100-ms-Abfrage), am PC MP3-genau nur auf ca. ±13 ms. Lösung wäre eine neu erzeugte Datei.
-- „Yuah vs MzudemK“ kam nie im Cloud-Ordner an; Ursache am Handy ungeklärt.
+- Handy zeigte nach dem Umbau auf Song-Ordner fast keine Cover (PC-Dateien vollständig). Vermutung: Cloud-Ordner noch am Laden (EXTRA_LOADING, seit 30.11.2026 abgefragt), nicht am Handy bestätigt.

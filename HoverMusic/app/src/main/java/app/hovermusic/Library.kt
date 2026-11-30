@@ -39,19 +39,27 @@ object LibraryLoader {
 
     private fun children(cr: ContentResolver, tree: Uri, parentDocId: String): List<Child> {
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
-        val out = ArrayList<Child>()
-        cr.query(
-            uri,
-            arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE,
-            ),
-            null, null, null,
-        )?.use { c ->
-            while (c.moveToNext()) {
-                out.add(Child(c.getString(1) ?: "", c.getString(0), c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR))
+        // Cloud-Anbieter liefern einen noch nicht geladenen Ordner erst leer oder halb (EXTRA_LOADING): bis zu 10 s nachfragen
+        var out = ArrayList<Child>()
+        for (attempt in 0 until 20) {
+            out = ArrayList()
+            var loading = false
+            cr.query(
+                uri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                ),
+                null, null, null,
+            )?.use { c ->
+                loading = c.extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true
+                while (c.moveToNext()) {
+                    out.add(Child(c.getString(1) ?: "", c.getString(0), c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR))
+                }
             }
+            if (!loading) break
+            Thread.sleep(500)
         }
         return out
     }

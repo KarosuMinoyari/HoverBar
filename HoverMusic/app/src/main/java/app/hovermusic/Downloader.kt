@@ -226,6 +226,9 @@ object Downloader {
                             mark((percent / 100f).coerceAtMost(0.99f))
                         }
                     }
+                    if (video != null) runCatching { parseInfo(info(app, video).readText()) }.onSuccess {
+                        CoverSearch.saveFirst(it.title, it.artist, File(dir(app), "$video.jpg"))  // geht vor dem YouTube-Bild (.webp)
+                    }
                     mark(1f)
                     if (playlist != null && video != null) setPlaylist(app, video, playlist)
                     finished.value++

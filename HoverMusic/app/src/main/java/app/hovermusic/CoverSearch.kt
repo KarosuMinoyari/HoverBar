@@ -41,6 +41,14 @@ object CoverSearch {
         return results.flatMap { it.getOrDefault(emptyList()) }.distinct().take(12)
     }
 
+    /** Nach dem Download: das erste Album-Cover aus dem Web als [file] speichern. Ohne Treffer bleibt das YouTube-Bild. */
+    fun saveFirst(title: String, artist: String, file: File) {
+        runCatching {
+            val url = search(title.replace(Regex("""[(\[【][^)\]】]*[)\]】]"""), " ").trim(), artist).firstOrNull() ?: return
+            file.writeBytes(fetch(url))
+        }
+    }
+
     /** Gewähltes Bild in den Zwischenspeicher laden. */
     fun download(ctx: Context, url: String): Uri {
         val f = File(ctx.cacheDir, "cover_web.jpg")
