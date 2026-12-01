@@ -54,6 +54,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private var controller: MediaController? = null
 
+    // beide müssen vor init stehen: init ruft publish() -> bakeCuts() auf, sonst sind sie dort noch null
+    /** Schnitte der laufenden Wiedergabe: leer, wenn schon die geschnittene Datei läuft. */
+    val playingCuts = MutableStateFlow("")
+    private val cutLock = Mutex()
+
     init {
         prefs.jsonCache?.let { runCatching { cloud = LibraryLoader.parseCached(it) } }
         publish()
@@ -161,11 +166,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         bakeCuts()
     }
 
-    /** Schnitte der laufenden Wiedergabe: leer, wenn schon die geschnittene Datei läuft. */
-    val playingCuts = MutableStateFlow("")
 
     private val cutDir get() = File(getApplication<Application>().filesDir, "cuts")
-    private val cutLock = Mutex()
 
     /** Für Songs mit Schnitten eine geschnittene Kopie anlegen und nicht mehr gebrauchte löschen. */
     private fun bakeCuts() {
