@@ -65,7 +65,7 @@ fun NowPlayingScreen(vm: MusicViewModel, onClose: () -> Unit) {
     val mode by vm.mode.collectAsState()
     val lyrics by vm.lyrics.collectAsState()
     val favorites by vm.favorites.collectAsState()
-    val song = id?.let { library?.byId?.get(it) }
+    val song = vm.songById(id)
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     // weichgezeichnetes Cover als Hintergrund (Weichzeichner erst ab Android 12, davor nur sehr blass)

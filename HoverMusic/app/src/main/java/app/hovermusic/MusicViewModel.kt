@@ -354,9 +354,47 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         prefs.sortMode = sortMode.value
     }
 
-    fun songs(ids: List<String>): List<Song> {
-        val by = library.value?.byId ?: return emptyList()
-        return ids.mapNotNull { by[it] }
+    fun songs(ids: List<String>): List<Song> = ids.mapNotNull { songById(it) }
+
+    // ------------------------------------------------------------ Songs auf dem Handy (nicht im Cloud-Ordner)
+
+    val deviceSongs = MutableStateFlow<List<Song>>(emptyList())
+    private var deviceById: Map<String, Song> = emptyMap()
+    val imported = MutableStateFlow(prefs.importedDevice())
+    val deviceBusy = MutableStateFlow<String?>(null)
+
+    /** Ein Song aus der Bibliothek oder von dem Handy. */
+    fun songById(id: String?): Song? = id?.let { library.value?.byId?.get(it) ?: deviceById[it] }
+
+    fun loadDeviceSongs() {
+        val ctx = getApplication<Application>()
+        if (!DeviceMusic.allowed(ctx)) return
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) { runCatching { DeviceMusic.load(ctx) }.getOrDefault(emptyList()) }
+            deviceSongs.value = list
+            deviceById = list.associateBy { it.id }
+        }
+    }
+
+    /** Kopie in den Cloud-Ordner legen; HoverBar am PC liest sie beim nächsten Öffnen ein. */
+    fun importDevice(s: Song) {
+        val ctx = getApplication<Application>()
+        val tree = prefs.treeUri?.let { Uri.parse(it) } ?: return
+        val src = s.uri ?: return
+        viewModelScope.launch {
+            deviceBusy.value = "„${s.title}“ wird in die Bibliothek kopiert …"
+            try {
+                withContext(Dispatchers.IO) {
+                    val rootId = folderId ?: error("Bibliothek zuerst aktualisieren")
+                    Edits.copyIntoFolder(ctx, tree, rootId, DeviceMusic.targetName(s.artist, s.title, s.file.substringAfterLast('.', "mp3")), src)
+                }
+                prefs.setImportedDevice(prefs.importedDevice() + s.id)
+                imported.value = prefs.importedDevice()
+                deviceBusy.value = "„${s.title}“ liegt jetzt im Cloud-Ordner. HoverBar am PC liest ihn beim nächsten Öffnen ein."
+            } catch (e: Exception) {
+                deviceBusy.value = "Nicht kopiert (${e.message}). Wähle den Musikordner in den Einstellungen neu, damit die App schreiben darf."
+            }
+        }
     }
 
     // ------------------------------------------------------------ Favoriten / zuletzt gespielt
@@ -399,7 +437,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         currentId.value = id
         playingCuts.value = controller?.currentMediaItem?.mediaMetadata?.extras?.getString("cuts").orEmpty()
         positionMs.value = 0
-        durationMs.value = (id?.let { library.value?.byId?.get(it)?.durationSec } ?: 0) * 1000L
+        durationMs.value = (songById(id)?.durationSec ?: 0) * 1000L
         lyrics.value = Lyrics.EMPTY
         lyricsText.value = ""
         lyricsState.value = if (id != null) LyricsState.Loading else LyricsState.None
@@ -417,7 +455,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     /** Wie am PC: erst die .lrc im Cloud-Ordner, dann der Zwischenspeicher auf dem Handy, sonst lrclib.net (das Ergebnis wird gespeichert). */
     private fun loadLyrics(id: String) {
         lyricsJob?.cancel()
-        val song = library.value?.byId?.get(id) ?: run { lyricsState.value = LyricsState.None; return }
+        val song = songById(id) ?: run { lyricsState.value = LyricsState.None; return }
         if (lyrics.value.lines.isEmpty()) lyricsState.value = LyricsState.Loading
         lyricsJob = viewModelScope.launch {
             val text = withContext(Dispatchers.IO) {

@@ -97,6 +97,20 @@ object Edits {
         write(ctx, target, text.toByteArray(Charsets.UTF_8))
     }
 
+    /** Datei [source] unter [name] in den Ordner [folderId] kopieren (nichts überschreiben: gibt es sie schon, bleibt sie). */
+    fun copyIntoFolder(ctx: Context, tree: Uri, folderId: String, name: String, source: Uri) {
+        if (child(ctx, tree, folderId, name) != null) return
+        val doc = create(ctx, tree, folderId, "application/octet-stream", name)
+        try {
+            ctx.contentResolver.openOutputStream(doc, "w")?.use { out ->
+                ctx.contentResolver.openInputStream(source)?.use { it.copyTo(out) } ?: error("Quelle nicht lesbar")
+            } ?: error("Nicht beschreibbar")
+        } catch (e: Exception) {
+            runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, doc) }  // keine halbe Datei liegen lassen
+            throw e
+        }
+    }
+
     /** Ordner und Dateiname der .lrc zu einem Song. */
     internal fun lyricsTarget(file: String): Pair<String, String> {
         val base = file.substringAfterLast('/').substringBeforeLast('.') + ".lrc"

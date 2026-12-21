@@ -33,6 +33,7 @@ Eine Leiste am rechten Bildschirmrand für Windows: Maus an den Rand halten (ode
 
 ### HoverMusic (Android)
 - Spielt die Musik aus HoverBar, Einrichtung per QR-Code, Wiedergabe im Hintergrund
+- Songs, die schon auf dem Handy liegen, abspielen und in die Bibliothek übernehmen
 - Läuft-gerade-Ansicht mit wischbarem Cover und Songtext (auch von lrclib.net), Equalizer und LRC-Editor wie am PC
 - YouTube-Suche mit Cover und Hörprobe, Laden (auch per Link, über „Teilen“ oder eine Schnelleinstellungs-Kachel), Songvorschläge (auch passend zu einer Playlist), Spotify-Playlist übernehmen
 - Bearbeiten, Schneiden, Löschen, neue Playlists und Songs zu Playlists; Änderungen gehen an den PC
@@ -137,6 +138,7 @@ Eigene App im Ordner `HoverMusic/` (Kotlin, Jetpack Compose, Media3), mit eigene
 - **Equalizer:** Knopf „EQ“ bei „Läuft gerade“: acht Regler (±12 dB) und dieselben Voreinstellungen und Filter wie am PC; „EQ“ leuchtet, solange er etwas verändert.
 - **Songtext:** die `.lrc` aus dem Cloud-Ordner; fehlt sie, sucht die App wie der PC auf lrclib.net (übertragen werden Titel, Künstler und Länge) und merkt sich den Text.
 - **LRC-Editor:** Knopf „LRC“ bei „Läuft gerade“: Text eingeben, dann beim Mithören „Jetzt“ tippen, sobald die markierte Zeile beginnt (am PC F8). Gespeichert wird die `.lrc` neben dem Song im Cloud-Ordner, HoverBar zeigt sie mit.
+- **Auf dem Handy:** Kachel neben „Zuletzt“: die MP3- und M4A-Songs, die schon auf dem Handy liegen (Downloads, andere Apps), über die Android-Mediathek (nach Erlaubnis „Zugriff auf Musik“). Antippen spielt sie, lange drücken → *In die Bibliothek übernehmen* kopiert den Song als „Künstler - Titel.mp3“ in den Cloud-Ordner; HoverBar am PC liest ihn beim nächsten Öffnen ein.
 - **Suchen:** Feld oben in der Bibliothek, Treffer antippen lädt den Song; ein eingefügter YouTube-Link lädt ihn direkt.
 - **Stand:** Oben neben der Songzahl steht, wann HoverBar die Bibliotheksdatei geschrieben hat. Ist das alt, hat die Cloud-App die neue Fassung noch nicht geliefert (dort den Ordner neu laden, dann ⟳).
 - **Von YouTube laden:** In YouTube auf *Teilen* → HoverMusic. yt-dlp wird beim ersten Start in der neuesten Version geholt (Aktualisieren über das Download-Symbol). Beim nächsten Öffnen der App wandert eine Kopie in den Cloud-Ordner; am PC liest sie der Knopf ⟳ neben „Meistgespielt“ ein (ein Balken darunter läuft, solange noch Dateien ankommen) (braucht Schreibrecht: bei älterer Einrichtung den Ordner neu wählen).

@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +86,7 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
     val byPlays = sort == 1
     val playsTick by vm.playsTick.collectAsState()
     val download by Downloader.status.collectAsState()
-    var tab by rememberSaveable { mutableIntStateOf(0) }  // 0 Alle Songs, 1 Favoriten, 2 Playlists, 3 Zuletzt
+    var tab by rememberSaveable { mutableIntStateOf(0) }  // 0 Alle Songs, 1 Favoriten, 2 Playlists, 3 Zuletzt, 4 Auf dem Handy
     var openPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -133,6 +134,7 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
             Tile("Favoriten", HmIcons.Heart, Color(0xFFFF6482), tab == 1, cover(favorites.firstOrNull()), Modifier.weight(1f)) { toggle(1) }
             Tile("Playlists", HmIcons.Note, Color(0xFFB48CFF), tab == 2, cover(library?.playlists?.lastOrNull()?.songIds?.lastOrNull()), Modifier.weight(1f)) { toggle(2) }
             Tile("Zuletzt", HmIcons.Refresh, Color(0xFF5ED6B0), tab == 3, cover(recent.firstOrNull()), Modifier.weight(1f)) { toggle(3) }
+            Tile("Auf dem Handy", HmIcons.Folder, Color(0xFFFFB454), tab == 4, null, Modifier.weight(1f)) { toggle(4) }
         }
         Spacer(Modifier.height(10.dp))
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp))
@@ -159,6 +161,7 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
             } else if (lib == null) {
                 if (!loading && error == null) Text("Keine Bibliothek geladen.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else when {
+                tab == 4 -> DeviceTab(vm, currentId, favorites)
                 tab == 2 && openPlaylist == null -> PlaylistList(vm, lib, onOpen = { openPlaylist = it })
                 tab == 2 -> {
                     val pl = lib.playlists.firstOrNull { it.name == openPlaylist }
@@ -368,6 +371,42 @@ internal fun ChoosePlaylistDialog(vm: MusicViewModel, song: Song, onClose: () ->
     )
 }
 
+/** Songs, die schon auf dem Handy liegen: abspielen, lange drücken → in die Bibliothek (Cloud-Ordner) kopieren. */
+@Composable
+private fun DeviceTab(vm: MusicViewModel, currentId: String?, favorites: List<String>) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var allowed by remember { mutableStateOf(DeviceMusic.allowed(ctx)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> allowed = ok; if (ok) vm.loadDeviceSongs() }
+    LaunchedEffect(allowed) { if (allowed) vm.loadDeviceSongs() }
+    val songs by vm.deviceSongs.collectAsState()
+    val imported by vm.imported.collectAsState()
+    val busy by vm.deviceBusy.collectAsState()
+    if (!allowed) {
+        Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Text("Hier erscheinen die Songs, die schon auf deinem Handy liegen (Downloads, andere Musik-Apps).", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { ask.launch(DeviceMusic.permission) }) { Text("Zugriff auf Musik erlauben") }
+        }
+        return
+    }
+    Column(Modifier.fillMaxSize()) {
+        busy?.let {
+            Text(
+                it, fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant).clickable { vm.deviceBusy.value = null }.padding(14.dp),
+            )
+        }
+        Box(Modifier.weight(1f)) {
+            SongList(
+                vm, "Auf dem Handy", songs, currentId, favorites,
+                emptyText = "Keine MP3- oder M4A-Songs gefunden. Lange drücken auf einen Song: in die Bibliothek übernehmen.",
+                onImport = { vm.importDevice(it) }, imported = imported,
+            )
+        }
+    }
+}
+
 @Composable
 private fun Tile(name: String, icon: ImageVector, tint: Color, selected: Boolean, cover: android.net.Uri?, modifier: Modifier, onClick: () -> Unit) {
     Box(
@@ -426,6 +465,7 @@ private fun PlaylistList(vm: MusicViewModel, lib: Library, onOpen: (String) -> U
 private fun SongList(
     vm: MusicViewModel, title: String, songs: List<Song>, currentId: String?, favorites: List<String>,
     emptyText: String, sortable: Boolean = false, playsTick: Int = 0, onAdd: (() -> Unit)? = null, onSimilar: (() -> Unit)? = null,
+    onImport: ((Song) -> Unit)? = null, imported: Set<String> = emptySet(),
 ) {
     val sort by vm.sortMode.collectAsState()
     val byPlays = sort == 1
@@ -474,8 +514,15 @@ private fun SongList(
                 Box {
                     Cover(s, 56.dp, radius = 14)
                     DropdownMenu(expanded = menu == s.id, onDismissRequest = { menu = null }) {
-                        DropdownMenuItem(text = { Text("Bearbeiten / Schneiden …") }, onClick = { menu = null; editing = s })
-                        DropdownMenuItem(text = { Text("Zu Playlist hinzufügen …") }, onClick = { menu = null; choosing = s })
+                        if (onImport != null) {  // Song vom Handy: nur in die Bibliothek kopieren
+                            DropdownMenuItem(
+                                text = { Text(if (s.id in imported) "Schon in der Bibliothek" else "In die Bibliothek übernehmen") },
+                                enabled = s.id !in imported, onClick = { menu = null; onImport(s) },
+                            )
+                        } else {
+                            DropdownMenuItem(text = { Text("Bearbeiten / Schneiden …") }, onClick = { menu = null; editing = s })
+                            DropdownMenuItem(text = { Text("Zu Playlist hinzufügen …") }, onClick = { menu = null; choosing = s })
+                        }
                         DropdownMenuItem(
                             text = { Text(if (s.id in favorites) "Aus Favoriten entfernen" else "Zu Favoriten ♥") },
                             onClick = { menu = null; vm.toggleFavorite(s.id) },
@@ -513,7 +560,7 @@ private fun MiniPlayer(vm: MusicViewModel, onOpen: () -> Unit) {
     val playing by vm.isPlaying.collectAsState()
     val pos by vm.positionMs.collectAsState()
     val dur by vm.durationMs.collectAsState()
-    val song = id?.let { library?.byId?.get(it) } ?: return
+    val song = (if (library != null || id != null) vm.songById(id) else null) ?: return
     Column(Modifier.fillMaxWidth().padding(10.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { onOpen() }) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(song, 48.dp, radius = 14)

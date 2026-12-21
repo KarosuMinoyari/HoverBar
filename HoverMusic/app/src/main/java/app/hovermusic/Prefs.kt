@@ -44,6 +44,10 @@ class Prefs(ctx: Context) {
     /** Wiedergaben auf diesem Handy (zählt der Wiedergabedienst). */
     fun plays(id: String): Int = sp.getInt("plays_$id", 0)
     fun addPlay(id: String) { sp.edit().putInt("plays_$id", plays(id) + 1).apply() }
+    /** Songs vom Handy, die schon in den Cloud-Ordner kopiert wurden. */
+    fun importedDevice(): Set<String> = (sp.getString("imported_dev", "") ?: "").split('|').filter { it.isNotEmpty() }.toSet()
+    fun setImportedDevice(v: Set<String>) { sp.edit().putString("imported_dev", v.joinToString("|")).apply() }
+
     fun setPlays(id: String, n: Int) { sp.edit().putInt("plays_$id", n).apply() }
 
     /** Wann Titel/Künstler auf dem Handy zuletzt geändert wurden (ms), 0 = nie. */
