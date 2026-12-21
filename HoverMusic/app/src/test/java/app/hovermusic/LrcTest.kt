@@ -36,4 +36,11 @@ class LrcTest {
         assertEquals(listOf("Zeile eins", "Zeile zwei"), l.lines.map { it.text })
         assertEquals(-1, l.indexAt(5000))
     }
+
+    @Test
+    fun editorRoundTrip() {
+        val e = Lyrics.forEdit("[ar:X]\n[00:05.20]eins\nzwei\n[01:02.00][01:30.00]drei\n\n")
+        assertEquals(listOf(5200L to "eins", null to "zwei", 62000L to "drei"), e)
+        assertEquals("[00:05.20]eins\nzwei\n[01:02.00]drei\n", Lyrics.toLrc(e))
+    }
 }

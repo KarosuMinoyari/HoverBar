@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -81,9 +82,19 @@ fun NowPlayingScreen(vm: MusicViewModel, onClose: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         var editing by remember { mutableStateOf<Song?>(null) }
+        var eq by remember { mutableStateOf(false) }
+        var lrc by remember { mutableStateOf<Song?>(null) }
         editing?.let { EditDialog(vm, it) { editing = null } }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (eq) EqDialog { eq = false }
+        lrc?.let { LrcEditor(vm, it) { lrc = null } }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(HmIcons.Down, "Schließen", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Spacer(Modifier.weight(1f))
+            // wie am PC: „EQ“ leuchtet, solange der Equalizer etwas verändert
+            TextButton(onClick = { eq = true }) {
+                Text("EQ", fontWeight = FontWeight.Bold, color = if (!Eq.isFlat) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (song != null) TextButton(onClick = { lrc = song }) { Text("LRC", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (song != null) IconButton(onClick = { editing = song }) { Icon(HmIcons.Pencil, "Song bearbeiten", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         // oben: wischen zwischen Cover (Seite 1) und Songtext (Seite 2)
@@ -92,7 +103,8 @@ fun NowPlayingScreen(vm: MusicViewModel, onClose: () -> Unit) {
             if (page == 0) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Cover(song, null, Modifier.aspectRatio(1f), radius = 22) }
             } else {
-                LyricsView(lyrics, pos, hasFile = song?.lyricsUri != null, onSeek = { vm.seekTo(it) }, modifier = Modifier.fillMaxSize())
+                val lyricsState by vm.lyricsState.collectAsState()
+                LyricsView(lyrics, pos, lyricsState, onSeek = { vm.seekTo(it) }, modifier = Modifier.fillMaxSize())
             }
         }
         Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -170,11 +182,15 @@ fun NowPlayingScreen(vm: MusicViewModel, onClose: () -> Unit) {
  * nach 2 s ohne Berührung springt der Text zurück zur aktuellen Zeile.
  */
 @Composable
-private fun LyricsView(lyrics: Lyrics, posMs: Long, hasFile: Boolean, onSeek: (Long) -> Unit, modifier: Modifier) {
+private fun LyricsView(lyrics: Lyrics, posMs: Long, state0: LyricsState, onSeek: (Long) -> Unit, modifier: Modifier) {
     if (lyrics.lines.isEmpty()) {
         Box(modifier, contentAlignment = Alignment.TopCenter) {
             Text(
-                if (hasFile) "Songtext wird geladen …" else "Kein Songtext (am PC lädt HoverBar ihn beim Abspielen).",
+                when (state0) {
+                    LyricsState.Loading -> "Songtext wird gesucht …"
+                    LyricsState.None -> "Kein Songtext gefunden.\nMit „LRC“ oben kannst du selbst einen anlegen."
+                    LyricsState.Found -> ""
+                },
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 24.dp),
             )
         }

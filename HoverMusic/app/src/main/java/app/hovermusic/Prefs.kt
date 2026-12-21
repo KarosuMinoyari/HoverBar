@@ -44,6 +44,15 @@ class Prefs(ctx: Context) {
     /** Wiedergaben auf diesem Handy (zählt der Wiedergabedienst). */
     fun plays(id: String): Int = sp.getInt("plays_$id", 0)
     fun addPlay(id: String) { sp.edit().putInt("plays_$id", plays(id) + 1).apply() }
+    fun setPlays(id: String, n: Int) { sp.edit().putInt("plays_$id", n).apply() }
+
+    /** Wann Titel/Künstler auf dem Handy zuletzt geändert wurden (ms), 0 = nie. */
+    fun metaChanged(id: String): Long = sp.getLong("meta_$id", 0)
+    fun setMetaChanged(id: String, ms: Long) { sp.edit().putLong("meta_$id", ms).apply() }
+
+    /** Was zuletzt in die HoverMusic.json des Songs geschrieben wurde ("Wiedergaben|Änderung"), null = noch nie von dieser Installation. */
+    fun written(id: String): String? = sp.getString("written_$id", null)
+    fun setWritten(id: String, v: String) { sp.edit().putString("written_$id", v).apply() }
 
     /** Beim ersten Mal die Favoriten vom PC übernehmen. */
     var favoritesSeeded: Boolean

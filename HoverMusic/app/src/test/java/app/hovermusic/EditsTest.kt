@@ -18,4 +18,15 @@ class EditsTest {
         assertEquals("1000-5000", Edits.parse(t)["a"]?.cuts)
         assertEquals("Neu", Edits.parse(t)["a"]?.title)
     }
+
+    @Test fun addedPlaylistsAreCreated() {
+        val pls = listOf(Playlist("Gym", listOf("a")))
+        val out = Edits.withAdded(pls, mapOf("Gym" to listOf("a", "b"), "Neu" to listOf("c", "c")))
+        assertEquals(listOf(Playlist("Gym", listOf("a", "b")), Playlist("Neu", listOf("c"))), out)
+    }
+
+    @Test fun lyricsGoWhereThePcLooks() {
+        assertEquals("A - B" to "A - B.lrc", Edits.lyricsTarget("A - B/A - B.mp3"))
+        assertEquals("Songtexte" to "Alt.lrc", Edits.lyricsTarget("Alt.m4a"))
+    }
 }

@@ -34,5 +34,24 @@ data class Lyrics(val lines: List<LyricLine>, val synced: Boolean) {
             }
             return if (timed.isNotEmpty()) Lyrics(timed.sortedBy { it.timeMs }, true) else Lyrics(plain, false)
         }
+
+        private val FIRST = Regex("""^\s*\[(\d+):(\d+(?:\.\d+)?)]""")
+        private val STAMPS = Regex("""^\s*(?:\[\d+:\d+(?:\.\d+)?])+""")
+
+        /** Für den LRC-Editor: je Zeile die erste Zeit (oder null) und der Text; Kopfzeilen wie [ar:…] fallen weg. */
+        fun forEdit(text: String): List<Pair<Long?, String>> = text.lineSequence().map { it.trimEnd('\r') }.mapNotNull { line ->
+            val m = FIRST.find(line)
+            when {
+                m != null -> (m.groupValues[1].toLong() * 60_000 + (m.groupValues[2].toDouble() * 1000).toLong()) to
+                    line.substring(STAMPS.find(line)!!.range.last + 1).trim()
+                line.trimStart().startsWith("[") && line.trimEnd().endsWith("]") -> null
+                else -> null to line.trim()
+            }
+        }.toList().dropLastWhile { it.first == null && it.second.isEmpty() }
+
+        /** "[mm:ss.xx]Text" je Zeile; Zeilen ohne Zeit bleiben einfacher Text. */
+        fun toLrc(lines: List<Pair<Long?, String>>): String = lines.joinToString("\n") { (t, text) ->
+            if (t == null) text else "[%02d:%02d.%02d]%s".format(java.util.Locale.ROOT, t / 60_000, t / 1000 % 60, t % 1000 / 10, text)
+        } + "\n"
     }
 }

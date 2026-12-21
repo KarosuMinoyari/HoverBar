@@ -33,9 +33,9 @@ Eine Leiste am rechten Bildschirmrand für Windows: Maus an den Rand halten (ode
 
 ### HoverMusic (Android)
 - Spielt die Musik aus HoverBar, Einrichtung per QR-Code, Wiedergabe im Hintergrund
-- Läuft-gerade-Ansicht mit wischbarem Cover und Songtext
-- YouTube-Suche mit Cover und Hörprobe, Laden (auch über „Teilen“ oder eine Schnelleinstellungs-Kachel), Songvorschläge (auch passend zu einer Playlist)
-- Bearbeiten, Schneiden, Löschen und Playlists ergänzen; Änderungen gehen an den PC
+- Läuft-gerade-Ansicht mit wischbarem Cover und Songtext (auch von lrclib.net), Equalizer und LRC-Editor wie am PC
+- YouTube-Suche mit Cover und Hörprobe, Laden (auch per Link, über „Teilen“ oder eine Schnelleinstellungs-Kachel), Songvorschläge (auch passend zu einer Playlist), Spotify-Playlist übernehmen
+- Bearbeiten, Schneiden, Löschen, neue Playlists und Songs zu Playlists; Änderungen gehen an den PC
 - Anpassbares Widget, Farben, Hintergrund, Schrift, Farbe des App-Symbols
 - Update direkt in der App
 
@@ -120,6 +120,8 @@ Optional unter Zahnrad → Erweiterungen → *Musik-Sync*. Legt deine Songs, Cov
 `file` und `cover` sind relativ zum Ordner. Aufgeführt werden nur Songs, die wirklich im Ordner liegen.
 - **Handy verbinden (QR-Code):** Nach dem Einrichten (und jederzeit über den Knopf „Handy verbinden“) zeigt HoverBar einen QR-Code. Er enthält einen Link auf die HoverMusic-Downloadseite (die normale Handy-Kamera führt also zur App) und dahinter, nach `#hm=`, die Einrichtung als Base64-JSON: `{"v":1,"cloud":"MEGA","folder":"HoverBar-Musik","pkg":"<Android-Paket der Cloud-App>","parent":"<Ordner davor>"}`. Keine Zugangsdaten und keine Pfade vom PC. HoverMusic liest den Code und führt durch die Cloud-App und die Ordnerwahl.
 - **Ordner:** Jeder Song hat einen eigenen Ordner mit Datei, Cover und Songtext. Änderungen vom Handy (`HoverMusic-Aenderungen.txt`) übernimmt HoverBar beim nächsten Öffnen.
+- **Song-Daten im Song-Ordner:** Dazu legt jedes Gerät seine eigene kleine Datei in den Ordner: `HoverBar.json` (PC) und `HoverMusic.json` (Handy), jeweils mit Titel, Künstler, Wiedergaben auf diesem Gerät und dem Zeitpunkt der letzten Namensänderung. Weil jedes Gerät nur seine eigene Datei schreibt, entstehen keine Konflikt-Kopien. HoverBar zählt die Wiedergaben vom Handy zu „Meistgespielt“ dazu und übernimmt einen Namen vom Handy, wenn er neuer ist.
+- **Wiedergaben:** Ein Song zählt erst als gespielt, wenn er mehr als 10 s lief (PC und Handy).
 - **Ausschalten:** Die Songs bleiben im Cloud-Ordner, nur die Bibliotheksdatei wird nicht mehr gepflegt.
 - **Tests:** `HoverBar.exe --musiksync <Ordner>` richtet den Sync ohne Rückfragen in einem beliebigen Ordner ein, `--musiksync-aus` schaltet ihn ab (bei laufender HoverBar). `--qrtest <Datei>` schreibt QR-Beispiele (HoverMusic dekodiert sie in den Unit-Tests mit ZXing), `--qrfenster` zeigt das QR-Fenster mit Beispieldaten.
 
@@ -129,15 +131,18 @@ Eigene App im Ordner `HoverMusic/` (Kotlin, Jetpack Compose, Media3), mit eigene
 
 - **Einrichten:** In HoverBar am PC *Musik-Sync* einrichten, am Ende erscheint der QR-Code. In HoverMusic „QR-Code scannen“ (nutzt den Code-Scanner der Google Play-Dienste, ohne Kamera-Berechtigung; alternativ „Link aus der Zwischenablage“): Die App führt durch die Installation der Cloud-App auf dem Handy und die Wahl des Ordners `HoverBar-Musik` (Android-Ordnerauswahl: Google Drive, OneDrive, MEGA, Koofr … erscheinen dort). Es werden keine Zugangsdaten und keine Cloud-Schnittstellen gebraucht, die App liest nur diesen Ordner.
 - **Funktionen:** Alle Songs, Favoriten, Playlists, Zuletzt gespielt; „Läuft gerade“ mit großem Cover, Fortschritt, Zurück/Play/Weiter, Zufall/Wiederholen (jeder Klick wechselt: aus → Zufall → Playlist wiederholen → Song wiederholen), Herz; Songtext mit Mitscrollen (Tippen auf eine Zeile springt dorthin, nach 2 s geht es zur aktuellen Zeile zurück); Wiedergabe im Hintergrund mit Steuerung in der Benachrichtigung und auf dem Sperrbildschirm.
-- **Zu Playlists hinzufügen:** In der Playlist auf das runde + tippen und Songs wählen; HoverBar übernimmt das beim nächsten Öffnen.
+- **Zu Playlists hinzufügen:** In der Playlist auf das runde + tippen und Songs wählen, oder einen Song lange drücken → *Zu Playlist hinzufügen …*. Unter Playlists legt *+ Neue Playlist* eine neue an (mit ihren ersten Songs). HoverBar übernimmt das beim nächsten Öffnen.
+- **Spotify-Playlist übernehmen:** Playlists → *Spotify-Playlist (CSV)*, CSV-Export z. B. von Exportify wählen. Vorhandene Songs kommen gleich in die gleichnamige Playlist, die übrigen sucht die App auf YouTube (nur ein Video mit höchstens 5 s Längenabweichung) und lädt sie dorthin, wie am PC.
 - **Vorschläge:** oben auf der Musikseite: Songs ähnlicher Künstler mit 30-s-Hörprobe, Laden mit passender Länge; Album-Cover abschaltbar.
-- **Equalizer:** Erweiterung; Knopf „EQ“ bei „Läuft gerade“ öffnet die Regler (nur eigene Songs am PC).
-- **LRC-Editor:** Erweiterung; Knopf „LRC“ bei „Läuft gerade“; Text eingeben und beim Mithören mit F8 die Zeiten setzen.
-- **Suchen:** Feld oben in der Bibliothek, Treffer antippen lädt den Song.
+- **Equalizer:** Knopf „EQ“ bei „Läuft gerade“: acht Regler (±12 dB) und dieselben Voreinstellungen und Filter wie am PC; „EQ“ leuchtet, solange er etwas verändert.
+- **Songtext:** die `.lrc` aus dem Cloud-Ordner; fehlt sie, sucht die App wie der PC auf lrclib.net (übertragen werden Titel, Künstler und Länge) und merkt sich den Text.
+- **LRC-Editor:** Knopf „LRC“ bei „Läuft gerade“: Text eingeben, dann beim Mithören „Jetzt“ tippen, sobald die markierte Zeile beginnt (am PC F8). Gespeichert wird die `.lrc` neben dem Song im Cloud-Ordner, HoverBar zeigt sie mit.
+- **Suchen:** Feld oben in der Bibliothek, Treffer antippen lädt den Song; ein eingefügter YouTube-Link lädt ihn direkt.
+- **Stand:** Oben neben der Songzahl steht, wann HoverBar die Bibliotheksdatei geschrieben hat. Ist das alt, hat die Cloud-App die neue Fassung noch nicht geliefert (dort den Ordner neu laden, dann ⟳).
 - **Von YouTube laden:** In YouTube auf *Teilen* → HoverMusic. yt-dlp wird beim ersten Start in der neuesten Version geholt (Aktualisieren über das Download-Symbol). Beim nächsten Öffnen der App wandert eine Kopie in den Cloud-Ordner; am PC liest sie der Knopf ⟳ neben „Meistgespielt“ ein (ein Balken darunter läuft, solange noch Dateien ankommen) (braucht Schreibrecht: bei älterer Einrichtung den Ordner neu wählen).
 - **Meistgespielt:** „Alle Songs“ lässt sich nach Wiedergaben sortieren (Zahl vom PC plus die auf dem Handy).
 - **Löschen:** im Bearbeiten-Fenster; PC-Songs löscht HoverBar beim nächsten Öffnen auch am PC.
-- **Bearbeiten:** Song lange drücken oder Stift in „Läuft gerade“ (Titel, Künstler, Cover vom Handy oder aus dem Web, Schneiden). „Audio schneiden“ hat Wellenform, millisekundengenaue Linien, Probehören, Auswahl behalten/entfernen und Rückgängig; das Handy legt für MP3 eine geschnittene Kopie an und spielt diese (bis sie fertig ist, überspringt es die Stellen), die Datei im Cloud-Ordner schneidet HoverBar. Braucht Schreibrecht: bei älterer Einrichtung den Ordner neu wählen.
+- **Bearbeiten:** Song lange drücken → *Bearbeiten / Schneiden …* oder Stift in „Läuft gerade“ (Titel, Künstler, Cover vom Handy oder aus dem Web, Schneiden). „Audio schneiden“ hat Wellenform, millisekundengenaue Linien, Probehören, Auswahl behalten/entfernen und Rückgängig; das Handy legt für MP3 eine geschnittene Kopie an und spielt diese (bis sie fertig ist, überspringt es die Stellen), die Datei im Cloud-Ordner schneidet HoverBar. Braucht Schreibrecht: bei älterer Einrichtung den Ordner neu wählen.
 - **Einstellungen:** Farbe, Hintergrundbild, Glas-Effekt, Schrift, Ausfahren und die Grafik-Extras.
 - **Einhändig laden:** Direktziel „Song laden“ im Teilen-Menü oder die gleichnamige Kachel in den Schnelleinstellungen (kopierter Link).
 - **Favoriten und „Zuletzt“** liegen lokal auf dem Handy (die Favoriten vom PC werden einmal übernommen). Die Bibliothek wird beim Start und über den Aktualisieren-Knopf neu gelesen und für den Start ohne Netz zwischengespeichert. Die Songs selbst streamt oder lädt der Cloud-Anbieter beim Abspielen; wer sie offline braucht, markiert den Ordner im Cloud-App als „offline verfügbar“.

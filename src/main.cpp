@@ -2023,7 +2023,7 @@ static void BuildMusic() {
     std::sort(g.mAll.begin(), g.mAll.end(), [&](int a, int b) {
         // neu importierte Songs werden hinten an die Bibliothek angehängt: die Reihenfolge dort ist das Importdatum
         if (g.sortMode == 2) return a > b;
-        if (g.sortMode == 1 && songs[a].plays != songs[b].plays) return songs[a].plays > songs[b].plays;
+        if (g.sortMode == 1 && songs[a].TotalPlays() != songs[b].TotalPlays()) return songs[a].TotalPlays() > songs[b].TotalPlays();  // PC + Handy
         return lstrcmpiW(songs[a].title.c_str(), songs[b].title.c_str()) < 0;
     });
     BuildFavRecent();
@@ -10339,7 +10339,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     broken = Music_Songs()[i].file;
                     Music_Songs()[i].file = s->file;
                 } else DeleteFileW(s->file.c_str());  // inzwischen entfernt
-            } else if (i >= 0) { s->plays = Music_Songs()[i].plays; Music_Songs()[i] = *s; }
+            } else if (i >= 0) { s->plays = Music_Songs()[i].plays; s->phonePlays = Music_Songs()[i].phonePlays; Music_Songs()[i] = *s; }
             else Music_Songs().push_back(*s);
             if (!s->playlist.empty()) {  // Import: in die Playlist, Zweifelsfälle zusätzlich zum Nachhören
                 Music_AddToPlaylist(s->playlist, s->id);

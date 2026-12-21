@@ -23,6 +23,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Songtext: wird gesucht, gefunden, keiner da. */
+enum class LyricsState { Loading, Found, None }
+
 /** Wie im HoverBar-Player: jeder Klick schaltet weiter. */
 enum class PlayMode { Off, Shuffle, RepeatAll, RepeatOne }
 
@@ -48,6 +51,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     val durationMs = MutableStateFlow(0L)
     val mode = MutableStateFlow(PlayMode.Off)
     val lyrics = MutableStateFlow(Lyrics.EMPTY)
+    val lyricsState = MutableStateFlow(LyricsState.None)
+    /** Der Songtext als LRC-Text (für den LRC-Editor). */
+    val lyricsText = MutableStateFlow("")
 
     /** Einrichtung aus dem QR-Code von HoverBar (Cloud-Dienst, Ordner); bleibt gespeichert, bis der Ordner gewählt ist. */
     val setup = MutableStateFlow(prefs.setupJson?.let { SetupInfo.fromJson(it) })
@@ -115,6 +121,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 cloud = loaded.library
                 publish()
                 uploadDownloads(Uri.parse(tree), loaded)
+                writeSongData(Uri.parse(tree), loaded)
                 if (!prefs.favoritesSeeded) {  // einmalig: Favoriten vom PC übernehmen
                     prefs.setFavorites((prefs.favorites() + loaded.library.pcFavorites).distinct())
                     favorites.value = prefs.favorites()
@@ -152,6 +159,36 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private val uploadLock = Mutex()
 
+    /**
+     * Wiedergaben und Namensänderungen vom Handy in die HoverMusic.json des jeweiligen Song-Ordners legen (nur was sich
+     * geändert hat). HoverBar am PC liest sie und zählt die Wiedergaben dazu.
+     */
+    private suspend fun writeSongData(tree: Uri, loaded: LibraryLoader.Loaded) {
+        val ctx = getApplication<Application>()
+        try {
+            withContext(Dispatchers.IO) {
+                for (s in loaded.library.songs) {
+                    if ('/' !in s.file || s.id.startsWith("yt:")) continue
+                    var plays = prefs.plays(s.id)
+                    val changed = prefs.metaChanged(s.id)
+                    val before = prefs.written(s.id)
+                    if (before == null) {
+                        // erste Runde mit dieser Installation: Wiedergaben aus einer früheren Installation übernehmen
+                        val old = Edits.readInSongFolder(ctx, tree, loaded.folderId, s.file, SongData.PHONE_FILE)?.let { SongData.parse(it) }
+                        if (old != null && old.plays > 0) { plays += old.plays; prefs.setPlays(s.id, plays) }
+                        if (old == null && plays == 0 && changed == 0L) { prefs.setWritten(s.id, "0|0"); continue }
+                    }
+                    val now = "$plays|$changed"
+                    if (now == before) continue
+                    Edits.writeInSongFolder(ctx, tree, loaded.folderId, s.file, SongData.PHONE_FILE, SongData(s.id, s.title, s.artist, changed, plays).toJson())
+                    prefs.setWritten(s.id, now)
+                }
+            }
+        } catch (e: Exception) {
+            error.value = "Wiedergaben nicht in die Cloud gelegt (${e.message}). Wähle den Musikordner in den Einstellungen neu, damit die App schreiben darf."
+        }
+    }
+
     private fun publish() {
         val base = cloud
         // was der PC schon eingelesen hat, nicht doppelt zeigen
@@ -161,7 +198,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         library.value = when {
             local.isEmpty() -> base
             base == null -> Library(local, emptyList(), emptyList(), "")
-            else -> base.copy(songs = base.songs + local, playlists = base.playlists.map { Playlist(it.name, it.songIds + pending[it.name].orEmpty()) })
+            else -> base.copy(songs = base.songs + local, playlists = Edits.withAdded(base.playlists, pending))
         }
         bakeCuts()
     }
@@ -210,6 +247,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val local = s.id.startsWith("yt:")
+                if (!local && (title.trim() != s.title || artist.trim() != s.artist)) prefs.setMetaChanged(s.id, System.currentTimeMillis())
                 withContext(Dispatchers.IO) {
                     if (local) Edits.saveLocal(ctx, s.id, title.trim(), artist.trim(), cover, cuts)
                     else Edits.saveToCloud(ctx, Uri.parse(prefs.treeUri), folderId ?: error("Bibliothek zuerst aktualisieren"), s.id, title, artist, cover, cuts)
@@ -221,19 +259,69 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Songs in eine Playlist legen; gibt es sie noch nicht, entsteht sie (am PC beim nächsten Öffnen, wie dort). */
     fun addToPlaylist(name: String, ids: List<String>) {
         val ctx = getApplication<Application>()
-        if (ids.isEmpty()) return
+        val pl = name.replace(Regex("[\\t\\r\\n]"), " ").trim()
+        if (ids.isEmpty() || pl.isEmpty()) return
+        // Handy-Downloads kennt der PC noch nicht: vormerken, eingetragen wird nach dem Einlesen (siehe uploadDownloads)
+        val (local, pc) = ids.partition { it.startsWith("yt:") }
+        for (id in local) Downloader.setPlaylist(ctx, id, pl)
+        if (pc.isEmpty()) {
+            publish()
+            return
+        }
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    Edits.addToPlaylist(ctx, Uri.parse(prefs.treeUri), folderId ?: error("Bibliothek zuerst aktualisieren"), name, ids)
+                    Edits.addToPlaylist(ctx, Uri.parse(prefs.treeUri), folderId ?: error("Bibliothek zuerst aktualisieren"), pl, pc)
                 }
-                cloud = cloud?.let { l -> l.copy(playlists = l.playlists.map { if (it.name == name) Playlist(name, (it.songIds + ids).distinct()) else it }) }
+                cloud = cloud?.let { l -> l.copy(playlists = Edits.withAdded(l.playlists, mapOf(pl to pc))) }
                 publish()
             } catch (e: Exception) {
                 error.value = "Nicht hinzugefügt (${e.message}). Wähle den Musikordner in den Einstellungen neu, damit die App schreiben darf."
             }
+        }
+    }
+
+    /**
+     * Spotify-Playlist (CSV) übernehmen: vorhandene Songs kommen gleich in die gleichnamige Playlist,
+     * die übrigen sucht yt-dlp mit passender Länge und lädt sie in diese Playlist.
+     */
+    fun importSpotify(uri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val read = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cr = ctx.contentResolver
+                    val name = cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    } ?: "Spotify.csv"
+                    val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: error("nicht lesbar")
+                    if (bytes.size > 8 * 1024 * 1024) error("zu groß")
+                    SpotifyCsv.listName(name) to SpotifyCsv.parse(bytes.toString(Charsets.UTF_8))
+                }.getOrNull()
+            }
+            val tracks = read?.second
+            if (read == null || tracks == null) {
+                Downloader.status.value = "Die Datei ließ sich nicht lesen. Erwartet wird ein CSV mit den Spalten „Track Name“ und „Artist Name(s)“ (z. B. von Exportify)."
+                return@launch
+            }
+            val list = read.first
+            val songs = library.value?.songs.orEmpty()
+            val have = ArrayList<String>()
+            var downloads = 0
+            for (t in tracks) {
+                val s = SpotifyCsv.match(t, songs)
+                if (s != null) have.add(s.id)
+                else {
+                    Downloader.downloadMatch(ctx, Idea(t.name, t.artist.substringBefore(',').trim(), t.seconds, "spotify:$list:${t.artist}:${t.name}", ""), list)
+                    downloads++
+                }
+            }
+            if (have.isNotEmpty()) addToPlaylist(list, have.distinct())
+            Downloader.status.value = "Spotify-Playlist „$list“: ${tracks.size} Titel, ${have.size} schon da" +
+                if (downloads > 0) ", $downloads werden auf YouTube gesucht und geladen (nur mit passender Länge)." else "."
         }
     }
 
@@ -313,6 +401,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         positionMs.value = 0
         durationMs.value = (id?.let { library.value?.byId?.get(it)?.durationSec } ?: 0) * 1000L
         lyrics.value = Lyrics.EMPTY
+        lyricsText.value = ""
+        lyricsState.value = if (id != null) LyricsState.Loading else LyricsState.None
         if (id != null) {
             addRecent(id)
             playsTick.value++
@@ -320,15 +410,50 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val lyricsDir get() = File(getApplication<Application>().filesDir, "lyrics")
+    private fun lyricsCache(id: String) = File(lyricsDir, id.replace(Regex("[^A-Za-z0-9_.-]"), "_") + ".lrc")
+    private var lyricsJob: kotlinx.coroutines.Job? = null
+
+    /** Wie am PC: erst die .lrc im Cloud-Ordner, dann der Zwischenspeicher auf dem Handy, sonst lrclib.net (das Ergebnis wird gespeichert). */
     private fun loadLyrics(id: String) {
-        val uri = library.value?.byId?.get(id)?.lyricsUri ?: return
-        viewModelScope.launch {
-            val l = withContext(Dispatchers.IO) {
-                runCatching {
-                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { Lyrics.parse(it.readBytes().toString(Charsets.UTF_8)) }
-                }.getOrNull()
+        lyricsJob?.cancel()
+        val song = library.value?.byId?.get(id) ?: run { lyricsState.value = LyricsState.None; return }
+        if (lyrics.value.lines.isEmpty()) lyricsState.value = LyricsState.Loading
+        lyricsJob = viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                val cr = getApplication<Application>().contentResolver
+                song.lyricsUri?.let { u -> runCatching { cr.openInputStream(u)?.use { it.readBytes().toString(Charsets.UTF_8).removePrefix("\uFEFF") } }.getOrNull() }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: lyricsCache(id).takeIf { it.exists() }?.readText()
+                    ?: LrcLib.find(song.title, song.artist, song.durationSec).also { t ->
+                        if (t.isNotEmpty()) runCatching { lyricsDir.mkdirs(); lyricsCache(id).writeText(t) }
+                    }
             }
-            if (currentId.value == id && l != null) lyrics.value = l
+            if (currentId.value != id) return@launch
+            lyricsText.value = text
+            lyrics.value = if (text.isBlank()) Lyrics.EMPTY else Lyrics.parse(text)
+            lyricsState.value = if (lyrics.value.lines.isEmpty()) LyricsState.None else LyricsState.Found
+        }
+    }
+
+    /** Songtext aus dem LRC-Editor speichern: auf dem Handy sofort, bei PC-Songs auch als .lrc neben dem Song im Cloud-Ordner. */
+    fun saveLyrics(s: Song, text: String) {
+        val ctx = getApplication<Application>()
+        runCatching { lyricsDir.mkdirs(); lyricsCache(s.id).writeText(text) }
+        if (currentId.value == s.id) {
+            lyricsText.value = text
+            lyrics.value = if (text.isBlank()) Lyrics.EMPTY else Lyrics.parse(text)
+            lyricsState.value = if (lyrics.value.lines.isEmpty()) LyricsState.None else LyricsState.Found
+        }
+        if (s.id.startsWith("yt:")) return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    Edits.saveLyrics(ctx, Uri.parse(prefs.treeUri ?: error("Kein Ordner")), folderId ?: error("Bibliothek zuerst aktualisieren"), s.file, text)
+                }
+            } catch (e: Exception) {
+                error.value = "Songtext nur auf dem Handy gespeichert (${e.message}). Wähle den Musikordner in den Einstellungen neu, damit die App schreiben darf."
+            }
         }
     }
 

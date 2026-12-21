@@ -1,5 +1,6 @@
 package app.hovermusic
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -7,17 +8,30 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
 /** Spielt im Hintergrund weiter und zeigt die Steuerung in der Benachrichtigung und auf dem Sperrbildschirm. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this)
+        Eq.load(this)
+        // Equalizer wie am PC: filtert den Ton, bevor er ausgegeben wird
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(EqProcessor()))
+                    .build()
+        }
+        val player = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 true,
@@ -26,9 +40,10 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         val prefs = Prefs(this)
+        // eine Wiedergabe zählt erst nach mehr als 10 s gehörter Zeit (wie am PC)
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                mediaItem?.mediaId?.let { prefs.addPlay(it) }
+                heard.start(mediaItem?.mediaId)
             }
         })
         session = MediaSession.Builder(this, player).build()
@@ -44,6 +59,7 @@ class PlaybackService : MediaSessionService() {
         handler.post(object : Runnable {
             private var tick = 0
             override fun run() {
+                heard.tick(player.isPlaying)?.let { prefs.addPlay(it) }
                 skipCuts(player)
                 // Fortschritt im Widget: einmal pro Sekunde, nur beim Spielen, bei Bildschirm an und wenn ein Widget ihn zeigt
                 if (++tick % 10 == 0 && player.isPlaying && getSystemService(PowerManager::class.java).isInteractive &&
@@ -55,6 +71,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val heard = PlayCounter()
 
     private fun skipCuts(p: Player) {
         if (!p.isPlaying) return
@@ -104,5 +121,30 @@ class PlaybackService : MediaSessionService() {
         }
         session = null
         super.onDestroy()
+    }
+}
+
+/** Zählt eine Wiedergabe, sobald der laufende Song insgesamt mehr als 10 s gespielt hat; je Start höchstens einmal. */
+class PlayCounter(private val needMs: Long = 10_000, private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }) {
+    private var id: String? = null
+    private var heardMs = 0L
+    private var last = -1L
+    private var counted = false
+
+    fun start(songId: String?) {
+        id = songId
+        heardMs = 0
+        last = -1
+        counted = false
+    }
+
+    /** Regelmäßig aufrufen; liefert die Song-ID in dem Moment, in dem sie zählt. */
+    fun tick(playing: Boolean): String? {
+        val now = clock()
+        if (playing && last >= 0) heardMs += (now - last).coerceIn(0, 1000)
+        last = if (playing) now else -1
+        if (counted || heardMs <= needMs) return null
+        counted = true
+        return id
     }
 }

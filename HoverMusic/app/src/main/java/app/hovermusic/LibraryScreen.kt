@@ -50,6 +50,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
 
 fun fmtTime(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
@@ -95,7 +100,9 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Bibliothek", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
-                Text("${library?.songs?.size ?: 0} Songs", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Stand der Bibliotheksdatei vom PC: zeigt, ob die Cloud-App die neueste Fassung geliefert hat
+                val stand = library?.updated?.let { u -> Regex("""^\d{4}-(\d\d)-(\d\d)T(\d\d:\d\d)""").find(u)?.destructured?.let { (m, d, t) -> " · Stand PC $d.$m. $t" } }.orEmpty()
+                Text("${library?.songs?.size ?: 0} Songs$stand", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { onSuggest(null) }) { Icon(HmIcons.Star, "Vorschläge", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton(onClick = { showHelp = true }) { Icon(HmIcons.Download, "Von YouTube laden", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -106,10 +113,15 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         androidx.compose.material3.OutlinedTextField(
             value = query, onValueChange = { query = it }, singleLine = true,
-            placeholder = { Text("Song auf YouTube suchen") },
+            placeholder = { Text("Song auf YouTube suchen oder Link einfügen") },
             shape = RoundedCornerShape(26.dp),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { focus.clearFocus(); Downloader.search(context, query) }),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
+                focus.clearFocus()
+                // wie am PC: ein eingefügter YouTube-Link lädt den Song gleich
+                if (Downloader.youtubeUrl(query) != null) { Downloader.download(context, query, toast = true); query = "" }
+                else Downloader.search(context, query)
+            }),
             trailingIcon = { if (results != null) TextButton(onClick = { Downloader.results.value = null; query = "" }) { Text("✕") } },
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
         )
@@ -153,7 +165,7 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
                     val songs = pl?.let { vm.songs(it.songIds) } ?: emptyList()
                     var adding by remember { mutableStateOf(false) }
                     SongList(vm, pl?.name ?: "", songs, currentId, favorites, emptyText = "Diese Playlist ist leer.", onAdd = { adding = true }, onSimilar = pl?.takeIf { songs.isNotEmpty() }?.let { p -> { onSuggest(p.name) } })
-                    if (adding && pl != null) AddSongsDialog(lib.songs.filter { !it.id.startsWith("yt:") && it.id !in pl.songIds }, onClose = { adding = false }) {
+                    if (adding && pl != null) AddSongsDialog(lib.songs.filter { it.id !in pl.songIds }, onClose = { adding = false }) {
                         vm.addToPlaylist(pl.name, it)
                         adding = false
                     }
@@ -299,6 +311,63 @@ private fun AddSongsDialog(candidates: List<Song>, onClose: () -> Unit, onAdd: (
     )
 }
 
+/** Name für eine neue Playlist. */
+@Composable
+private fun NameDialog(taken: List<String>, onClose: () -> Unit, onOk: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    val clean = name.replace(Regex("[\\t\\r\\n]"), " ").trim()
+    val exists = taken.any { it.equals(clean, ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Neue Playlist") },
+        text = {
+            Column {
+                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, placeholder = { Text("Name") })
+                if (exists) Text("Diese Playlist gibt es schon.", fontSize = 12.sp, color = Color(0xFFFF9696), modifier = Modifier.padding(top = 6.dp))
+                Text("Danach wählst du die ersten Songs. HoverBar am PC übernimmt die Playlist beim nächsten Öffnen.", fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onOk(clean) }, enabled = clean.isNotEmpty() && !exists) { Text("Weiter") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Abbrechen") } },
+    )
+}
+
+/** „Zu Playlist hinzufügen …“ für einen Song, wie das Menü am PC (mit „Neue Playlist …“). */
+@Composable
+internal fun ChoosePlaylistDialog(vm: MusicViewModel, song: Song, onClose: () -> Unit) {
+    val library by vm.library.collectAsState()
+    val pls = library?.playlists.orEmpty()
+    var naming by remember { mutableStateOf(false) }
+    if (naming) {
+        NameDialog(pls.map { it.name }, onClose = { naming = false }) { vm.addToPlaylist(it, listOf(song.id)); onClose() }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Zu Playlist hinzufügen") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                itemsIndexed(pls) { _, p ->
+                    val inside = song.id in p.songIds
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !inside) { vm.addToPlaylist(p.name, listOf(song.id)); onClose() }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(p.name, fontSize = 16.sp, modifier = Modifier.weight(1f), color = if (inside) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                        if (inside) Text("✓", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                item {
+                    Text("+ Neue Playlist …", fontSize = 16.sp, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxWidth().clickable { naming = true }.padding(vertical = 12.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Schließen") } },
+    )
+}
+
 @Composable
 private fun Tile(name: String, icon: ImageVector, tint: Color, selected: Boolean, cover: android.net.Uri?, modifier: Modifier, onClick: () -> Unit) {
     Box(
@@ -317,11 +386,28 @@ private fun Tile(name: String, icon: ImageVector, tint: Color, selected: Boolean
 
 @Composable
 private fun PlaylistList(vm: MusicViewModel, lib: Library, onOpen: (String) -> Unit) {
-    if (lib.playlists.isEmpty()) {
-        Text("Keine Playlists. Lege sie in HoverBar am PC an.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
+    var naming by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf<String?>(null) }
+    val csv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.importSpotify(it) } }
+    if (naming) NameDialog(lib.playlists.map { it.name }, onClose = { naming = false }) { naming = false; newName = it }
+    // eine neue Playlist entsteht mit ihren ersten Songs (wie am PC über „Neue Playlist …“)
+    newName?.let { name ->
+        AddSongsDialog(lib.songs, onClose = { newName = null }) {
+            vm.addToPlaylist(name, it)
+            newName = null
+            onOpen(name)
+        }
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { naming = true }) { Text("+ Neue Playlist") }
+                androidx.compose.material3.OutlinedButton(onClick = { csv.launch(arrayOf("text/*", "application/octet-stream", "application/vnd.ms-excel")) }) { Text("Spotify-Playlist (CSV)") }
+            }
+        }
+        if (lib.playlists.isEmpty()) item {
+            Text("Noch keine Playlists.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         itemsIndexed(lib.playlists) { _, p ->
             Row(Modifier.fillMaxWidth().clickable { onOpen(p.name) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Cover(vm.songs(p.songIds).firstOrNull(), 72.dp, radius = 16)
@@ -344,7 +430,10 @@ private fun SongList(
     val sort by vm.sortMode.collectAsState()
     val byPlays = sort == 1
     var editing by remember { mutableStateOf<Song?>(null) }
+    var menu by remember { mutableStateOf<String?>(null) }
+    var choosing by remember { mutableStateOf<Song?>(null) }
     editing?.let { EditDialog(vm, it) { editing = null } }
+    choosing?.let { ChoosePlaylistDialog(vm, it) { choosing = null } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -378,11 +467,21 @@ private fun SongList(
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(16.dp))
                     .background(if (playing) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
-                    .combinedClickable(onLongClick = { editing = s }) { vm.play(songs, i) }  // lange drücken: bearbeiten
+                    .combinedClickable(onLongClick = { menu = s.id }) { vm.play(songs, i) }  // lange drücken: Menü wie Rechtsklick am PC
                     .padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(s, 56.dp, radius = 14)
+                Box {
+                    Cover(s, 56.dp, radius = 14)
+                    DropdownMenu(expanded = menu == s.id, onDismissRequest = { menu = null }) {
+                        DropdownMenuItem(text = { Text("Bearbeiten / Schneiden …") }, onClick = { menu = null; editing = s })
+                        DropdownMenuItem(text = { Text("Zu Playlist hinzufügen …") }, onClick = { menu = null; choosing = s })
+                        DropdownMenuItem(
+                            text = { Text(if (s.id in favorites) "Aus Favoriten entfernen" else "Zu Favoriten ♥") },
+                            onClick = { menu = null; vm.toggleFavorite(s.id) },
+                        )
+                    }
+                }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(

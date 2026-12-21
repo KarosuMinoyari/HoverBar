@@ -60,6 +60,49 @@ object Edits {
         text.lineSequence().map { it.trimEnd('\r').split('\t') }.filter { it.size == 2 && it[0].isNotEmpty() }
             .groupBy({ it[0] }, { it[1] })
 
+    /** Hinzugefügte Songs eintragen; eine Playlist, die es noch nicht gibt, kommt hinten dazu (wie Music_AddToPlaylist am PC). */
+    fun withAdded(playlists: List<Playlist>, added: Map<String, List<String>>): List<Playlist> {
+        val known = playlists.map { it.name }.toSet()
+        return playlists.map { p -> Playlist(p.name, (p.songIds + added[p.name].orEmpty()).distinct()) } +
+            added.filterKeys { it !in known && it.isNotEmpty() }.map { (n, ids) -> Playlist(n, ids.distinct()) }
+    }
+
+    /**
+     * Songtext als .lrc dorthin legen, wo HoverBar am PC ihn sucht (LrcPath): im eigenen Ordner des Songs neben der Datei,
+     * bei älteren Songs direkt im Musikordner unter "Songtexte". [file] ist der Pfad aus der Bibliothek ("Ordner/Name.mp3").
+     */
+    fun saveLyrics(ctx: Context, tree: Uri, folderId: String, file: String, text: String) {
+        val (dirId, name) = lyricsTarget(file).let { (dir, name) ->
+            val d = child(ctx, tree, folderId, dir) ?: if (dir == "Songtexte") create(ctx, tree, folderId, DocumentsContract.Document.MIME_TYPE_DIR, dir) else error("Ordner $dir fehlt")
+            DocumentsContract.getDocumentId(d) to name
+        }
+        val target = child(ctx, tree, dirId, name) ?: create(ctx, tree, dirId, "application/octet-stream", name)
+        write(ctx, target, text.toByteArray(Charsets.UTF_8))
+    }
+
+    /** Datei im Ordner des Songs ([file] = Pfad aus der Bibliothek) lesen; null, wenn es sie nicht gibt. */
+    fun readInSongFolder(ctx: Context, tree: Uri, folderId: String, file: String, name: String): String? {
+        if ('/' !in file) return null
+        val dir = child(ctx, tree, folderId, file.substringBefore('/')) ?: return null
+        val u = child(ctx, tree, DocumentsContract.getDocumentId(dir), name) ?: return null
+        return ctx.contentResolver.openInputStream(u)?.use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    /** Datei im Ordner des Songs anlegen oder überschreiben. */
+    fun writeInSongFolder(ctx: Context, tree: Uri, folderId: String, file: String, name: String, text: String) {
+        require('/' in file) { "Song ohne eigenen Ordner" }
+        val dir = child(ctx, tree, folderId, file.substringBefore('/')) ?: error("Ordner fehlt")
+        val dirId = DocumentsContract.getDocumentId(dir)
+        val target = child(ctx, tree, dirId, name) ?: create(ctx, tree, dirId, "application/octet-stream", name)
+        write(ctx, target, text.toByteArray(Charsets.UTF_8))
+    }
+
+    /** Ordner und Dateiname der .lrc zu einem Song. */
+    internal fun lyricsTarget(file: String): Pair<String, String> {
+        val base = file.substringAfterLast('/').substringBeforeLast('.') + ".lrc"
+        return (if ('/' in file) file.substringBefore('/') else "Songtexte") to base
+    }
+
     fun addToPlaylist(ctx: Context, tree: Uri, folderId: String, playlist: String, ids: List<String>) {
         val old = child(ctx, tree, folderId, PLAYLIST_FILE)
         val text = old?.let { u -> ctx.contentResolver.openInputStream(u)?.use { it.readBytes().toString(Charsets.UTF_8) } } ?: ""

@@ -21,6 +21,7 @@
 #include <endpointvolume.h>
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <cmath>
 #include <cwctype>
 #include <deque>
@@ -1331,6 +1332,34 @@ static std::wstring FileUri(const std::wstring& path) {
     return L"file:///" + path;
 }
 
+// Gehörte Zeit des laufenden Songs; nach mehr als 10 s zählt er als abgespielt (MUSIC_PLAYED), je Start einmal
+static std::mutex g_heardMu;
+static std::wstring g_heardId;
+static ULONGLONG g_heardMs = 0, g_heardLast = 0;
+static const UINT_PTR kHeardTimer = 0x4D50;  // eigene Nummer, die Leiste nutzt kleine (T_POLL …)
+static void CALLBACK HeardTimer(HWND, UINT, UINT_PTR, DWORD) {
+    bool playing = false;
+    try {
+        playing = g_player && g_player.PlaybackSession().PlaybackState() == wmp::MediaPlaybackState::Playing;
+    } catch (...) {
+    }
+    std::wstring done;
+    {
+        std::lock_guard<std::mutex> lk(g_heardMu);
+        ULONGLONG now = GetTickCount64();
+        if (playing && g_heardLast) g_heardMs += std::min<ULONGLONG>(now - g_heardLast, 1000);
+        g_heardLast = playing ? now : 0;
+        if (!g_heardId.empty() && g_heardMs > 10000) {
+            done = g_heardId;
+            g_heardId.clear();
+        }
+    }
+    if (!done.empty()) {
+        auto* id = new std::wstring(done);
+        if (!PostMessageW(g_notify, WM_APP_MUSIC, MUSIC_PLAYED, (LPARAM)id)) delete id;
+    }
+}
+
 void Player_Play(const std::vector<std::wstring>& ids, int start) {
     Music_PlayPreview(L"");  // eigener Song geht vor: Hörprobe aus
     try {
@@ -1365,14 +1394,16 @@ void Player_Play(const std::vector<std::wstring>& ids, int start) {
             g_list.Items().Append(item);
             g_listIds.push_back(id);
         }
-        // Wiedergaben zählen, auch bei geschlossener Leiste (kommt aus einem Windows-Thread -> an den UI-Thread posten)
+        // Wiedergaben zählen, auch bei geschlossener Leiste: erst nach mehr als 10 s gehörter Zeit (siehe HeardTimer)
         // shortcut: ein endlos wiederholter Song zählt nur einmal; bei Bedarf zusätzlich MediaPlayer.MediaEnded zählen
         g_list.CurrentItemChanged([ids = g_listIds](wmp::MediaPlaybackList const& list, auto const&) {
             uint32_t i = list.CurrentItemIndex();
-            if (i >= ids.size()) return;
-            auto* id = new std::wstring(ids[i]);
-            if (!PostMessageW(g_notify, WM_APP_MUSIC, MUSIC_PLAYED, (LPARAM)id)) delete id;
+            std::lock_guard<std::mutex> lk(g_heardMu);
+            g_heardId = i < ids.size() ? ids[i] : std::wstring();
+            g_heardMs = 0;
+            g_heardLast = 0;
         });
+        SetTimer(g_notify, kHeardTimer, 250, HeardTimer);
         if (g_listIds.empty()) return;
         start = std::max(0, std::min(start, (int)g_listIds.size() - 1));
         ApplyPlayModes();
@@ -2047,6 +2078,76 @@ static bool OrganizeSongs() {
 
 // <Song-Ordner>\HoverBar-Bibliothek.json: alle Songs (relativer Dateiname, Titel, Künstler, Länge, Cover), Playlists, Favoriten.
 // Nur Songs, die wirklich im Ordner liegen, werden aufgeführt. Cover werden nach <Song-Ordner>\Cover\ kopiert.
+// Song-Daten im Ordner des Songs, damit sie zwischen PC und Handy wandern (HoverMusic: SongData.kt).
+// Jedes Gerät schreibt nur seine eigene Datei: HoverBar.json (PC), HoverMusic.json (Handy). Wiedergaben werden
+// zusammengezählt, bei Titel und Künstler gewinnt die neuere Änderung ("changed", ms seit 1970, 0 = nie geändert).
+struct SongDataFile {
+    std::wstring id, title, artist;
+    long long changed = 0;
+    int plays = 0;
+    bool ok = false;
+};
+static SongDataFile ReadSongData(const std::wstring& path) {
+    SongDataFile d;
+    std::vector<BYTE> raw;
+    if (!ReadAll(path, raw) || raw.empty() || raw.size() > 64 * 1024) return d;
+    std::string j(raw.begin(), raw.end());
+    if (j.compare(0, 3, "\xEF\xBB\xBF") == 0) j.erase(0, 3);
+    d.id = JsonField(j, "id");
+    d.title = JsonField(j, "title");
+    d.artist = JsonField(j, "artist");
+    double ch = JsonNumber(j, "changed"), pl = JsonNumber(j, "plays");
+    d.changed = ch > 0 ? (long long)ch : 0;
+    d.plays = pl > 0 && pl < 1e9 ? (int)pl : 0;
+    d.ok = !d.id.empty();
+    return d;
+}
+static long long NowMs() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER u;
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return (long long)(u.QuadPart / 10000) - 11644473600000LL;
+}
+static std::wstring SongDataPath(const Song& s, const wchar_t* name) { return s.file.substr(0, s.file.find_last_of(L'\\')) + L"\\" + name; }
+
+// HoverBar.json des Songs schreiben, wenn sich etwas geändert hat (sonst lädt das Cloud-Programm jedes Mal hoch)
+static void WritePcSongData(const Song& s) {
+    std::wstring path = SongDataPath(s, L"HoverBar.json");
+    SongDataFile old = ReadSongData(path);
+    long long changed = old.ok ? old.changed : 0;
+    if (old.ok && (old.title != s.title || old.artist != s.artist)) changed = NowMs();
+    std::string out = "{\n \"v\": 1,\n \"id\": \"" + JsonEsc(s.id) + "\",\n \"title\": \"" + JsonEsc(s.title) + "\",\n \"artist\": \"" +
+                      JsonEsc(s.artist) + "\",\n \"changed\": " + std::to_string(changed) + ",\n \"plays\": " + std::to_string(s.plays) + "\n}\n";
+    std::vector<BYTE> now;
+    if (ReadAll(path, now) && std::string(now.begin(), now.end()) == out) return;
+    WriteAtomic(path, out);
+}
+
+// HoverMusic.json in den Song-Ordnern lesen: Wiedergaben am Handy merken, neuere Namen vom Handy übernehmen
+static bool ImportPhoneSongData() {
+    std::wstring dir = Music_Folder();
+    bool changed = false;
+    for (auto& s : g_songs) {
+        if (!InSongFolder(s.file, dir)) continue;
+        SongDataFile ph = ReadSongData(SongDataPath(s, L"HoverMusic.json"));
+        if (!ph.ok || ph.id != s.id) {
+            s.phonePlays = 0;
+            continue;
+        }
+        s.phonePlays = ph.plays;
+        SongDataFile pc = ReadSongData(SongDataPath(s, L"HoverBar.json"));
+        if (ph.changed > (pc.ok ? pc.changed : 0) && !ph.title.empty() && (ph.title != s.title || ph.artist != s.artist)) {
+            s.title = Clean(ph.title);
+            s.artist = Clean(ph.artist);
+            WriteId3(s);  // wie bei Änderungen am PC: Titel auch in die Datei
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 bool Music_ExportLibrary() {
     if (!g_syncExport) return false;
     std::wstring dir = Music_Folder(), coverDir = dir + L"\\Cover";
@@ -2079,6 +2180,7 @@ bool Music_ExportLibrary() {
             if (GetFileAttributesW(lf.c_str()) != INVALID_FILE_ATTRIBUTES)
                 lyrics = (own ? rel : DirectlyIn(lf, dir) ? std::wstring() : std::wstring(L"Songtexte/")) + BaseNameOf(lf);
         }
+        if (own) WritePcSongData(s);
         if (!songs.empty()) songs += ",\n";
         songs += "    {\"id\":\"" + JsonEsc(s.id) + "\",\"file\":\"" + JsonEsc(rel + BaseNameOf(s.file)) + "\",\"title\":\"" + JsonEsc(s.title) +
                  "\",\"artist\":\"" + JsonEsc(s.artist) + "\",\"duration\":" + std::to_string(s.duration) + ",\"plays\":" + std::to_string(s.plays) + ",\"cover\":\"" + JsonEsc(cover) +
@@ -2280,7 +2382,9 @@ static std::wstring CutsDoneFile() { return DataDir() + L"\\schnitte.txt"; }
 // Zeilen: Song-ID <Tab> Titel <Tab> Künstler <Tab> Cover ("Cover/Name" oder leer) [<Tab> Schnitte, siehe unten]. Die Datei kommt aus der Cloud, also prüfen.
 bool Music_ImportEdits() {
     if (!g_syncExport) return false;
-    bool playlists = ImportPhonePlaylists();
+    bool songData = ImportPhoneSongData();
+    if (songData) Music_Save();
+    bool playlists = ImportPhonePlaylists() || songData;
     std::wstring dir = Music_Folder(), file = dir + L"\\HoverMusic-Aenderungen.txt";
     HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return playlists;
@@ -2455,8 +2559,8 @@ void Music_Suggest(const std::vector<std::wstring>& fromIds) {
         while (!a.empty() && a.back() == L' ') a.pop_back();
         if (a.empty()) continue;
         auto it = std::find_if(top.begin(), top.end(), [&](const std::pair<int, std::wstring>& x) { return !_wcsicmp(x.second.c_str(), a.c_str()); });
-        if (it == top.end()) top.push_back({1 + s.plays, a});
-        else it->first += 1 + s.plays;
+        if (it == top.end()) top.push_back({1 + s.TotalPlays(), a});
+        else it->first += 1 + s.TotalPlays();
     }
     std::stable_sort(top.begin(), top.end(), [](const std::pair<int, std::wstring>& x, const std::pair<int, std::wstring>& y) { return x.first > y.first; });
     if (top.size() > 12) top.resize(12);
