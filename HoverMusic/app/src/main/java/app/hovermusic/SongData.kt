@@ -22,6 +22,14 @@ data class SongData(val id: String, val title: String, val artist: String, val c
             SongData(o.getString("id"), o.optString("title"), o.optString("artist"), o.optLong("changed"), o.optInt("plays").coerceAtLeast(0))
         }.getOrNull()
 
+        /** Am Handy geänderte Namen ([name] je Song-ID) über die Bibliothek legen. */
+        fun withNames(songs: List<Song>, name: (String) -> SongData?): List<Song> =
+            songs.map { s -> name(s.id)?.let { s.copy(title = it.title, artist = it.artist) } ?: s }
+
+        /** Ist die Änderung vom Handy ([mine]) erledigt? Der PC hat sie übernommen ([listed] = Song laut Bibliotheksdatei) oder danach selbst umbenannt ([pc]). */
+        fun settled(mine: SongData, listed: Song?, pc: SongData?): Boolean =
+            (listed != null && listed.title == mine.title && listed.artist == mine.artist) || (pc != null && pc.changed > mine.changed)
+
         /** Titel/Künstler aus der neueren Änderung; Wiedergaben beider Geräte zusammen. */
         fun merge(pc: SongData?, phone: SongData?): SongData? = when {
             pc == null -> phone

@@ -50,9 +50,9 @@ class Prefs(ctx: Context) {
 
     fun setPlays(id: String, n: Int) { sp.edit().putInt("plays_$id", n).apply() }
 
-    /** Wann Titel/Künstler auf dem Handy zuletzt geändert wurden (ms), 0 = nie. */
-    fun metaChanged(id: String): Long = sp.getLong("meta_$id", 0)
-    fun setMetaChanged(id: String, ms: Long) { sp.edit().putLong("meta_$id", ms).apply() }
+    /** Auf dem Handy geänderter Titel/Künstler, solange der PC ihn noch nicht übernommen hat; null = nichts offen. */
+    fun name(id: String): SongData? = sp.getString("name_$id", null)?.let { SongData.parse(it) }
+    fun setName(id: String, d: SongData?) { sp.edit().putString("name_$id", d?.toJson()).apply() }
 
     /** Was zuletzt in die HoverMusic.json des Songs geschrieben wurde ("Wiedergaben|Änderung"), null = noch nie von dieser Installation. */
     fun written(id: String): String? = sp.getString("written_$id", null)

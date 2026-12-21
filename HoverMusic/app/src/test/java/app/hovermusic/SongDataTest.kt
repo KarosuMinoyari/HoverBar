@@ -22,6 +22,18 @@ class SongDataTest {
     }
 
     @Test
+    fun phoneNameStaysUntilPcHasIt() {
+        fun song(title: String) = Song("a", "A - Alt/A - Alt.mp3", title, "A", 1, null, null, null)
+        val mine = SongData("a", "Neu", "A", 200, 0)
+        val shown = SongData.withNames(listOf(song("Alt"), song("Alt").copy(id = "b"))) { if (it == "a") mine else null }
+        assertEquals(listOf("Neu", "Alt"), shown.map { it.title })
+        assertEquals(false, SongData.settled(mine, song("Alt"), null))                        // PC kennt sie noch nicht
+        assertEquals(false, SongData.settled(mine, song("Alt"), mine.copy(title = "Alt", changed = 100)))
+        assertEquals(true, SongData.settled(mine, song("Neu"), null))                         // übernommen
+        assertEquals(true, SongData.settled(mine, song("PC"), mine.copy(title = "PC", changed = 300)))  // am PC neuer
+    }
+
+    @Test
     fun playCountsOnlyAfterTenSeconds() {
         var t = 0L
         val c = PlayCounter(clock = { t })

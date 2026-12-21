@@ -122,6 +122,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 publish()
                 uploadDownloads(Uri.parse(tree), loaded)
                 writeSongData(Uri.parse(tree), loaded)
+                publish()  // nachgereichte oder am PC neuere Namen
                 if (!prefs.favoritesSeeded) {  // einmalig: Favoriten vom PC übernehmen
                     prefs.setFavorites((prefs.favorites() + loaded.library.pcFavorites).distinct())
                     favorites.value = prefs.favorites()
@@ -142,7 +143,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 uploadLock.withLock {
                     for (s in Upload.pending(ctx, Downloader.localSongs(ctx), loaded.library)) Upload.upload(ctx, tree, loaded.folderId, s)
-                    Edits.forwardDownloadEdits(ctx, tree, loaded.folderId, Downloader.localSongs(ctx), loaded.library)
+                    Edits.forwardDownloadEdits(ctx, tree, loaded.folderId, Downloader.localSongs(ctx), loaded.library).forEach { rename(it.id, it.title, it.artist) }
                     // sobald der PC einen vorgemerkten Download eingelesen hat: in seine Playlist eintragen lassen
                     for (s in Downloader.localSongs(ctx)) {
                         val playlist = Downloader.playlistOf(ctx, s.id) ?: continue
@@ -159,6 +160,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private val uploadLock = Mutex()
 
+    /** Namen vom Handy merken: er gilt hier sofort und bleibt, bis der PC ihn übernommen hat (siehe writeSongData). */
+    private fun rename(id: String, title: String, artist: String) =
+        prefs.setName(id, SongData(id, Edits.clean(title), Edits.clean(artist), System.currentTimeMillis(), 0))
+
     /**
      * Wiedergaben und Namensänderungen vom Handy in die HoverMusic.json des jeweiligen Song-Ordners legen (nur was sich
      * geändert hat). HoverBar am PC liest sie und zählt die Wiedergaben dazu.
@@ -167,10 +172,17 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val ctx = getApplication<Application>()
         try {
             withContext(Dispatchers.IO) {
+                val listed = LibraryLoader.parseCached(loaded.rawJson).byId
                 for (s in loaded.library.songs) {
+                    prefs.name(s.id)?.let { mine ->
+                        val pc = Edits.readInSongFolder(ctx, tree, loaded.folderId, s.file, SongData.PC_FILE)?.let { SongData.parse(it) }
+                        if (SongData.settled(mine, listed[s.id], pc)) prefs.setName(s.id, null)
+                    }
                     if ('/' !in s.file || s.id.startsWith("yt:")) continue
                     var plays = prefs.plays(s.id)
-                    val changed = prefs.metaChanged(s.id)
+                    // nur eine noch offene Änderung bekommt einen Zeitstempel, sonst setzt der PC neuere Namen auf alte zurück
+                    val mine = prefs.name(s.id)
+                    val changed = mine?.changed ?: 0L
                     val before = prefs.written(s.id)
                     if (before == null) {
                         // erste Runde mit dieser Installation: Wiedergaben aus einer früheren Installation übernehmen
@@ -180,7 +192,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val now = "$plays|$changed"
                     if (now == before) continue
-                    Edits.writeInSongFolder(ctx, tree, loaded.folderId, s.file, SongData.PHONE_FILE, SongData(s.id, s.title, s.artist, changed, plays).toJson())
+                    Edits.writeInSongFolder(ctx, tree, loaded.folderId, s.file, SongData.PHONE_FILE, SongData(s.id, mine?.title ?: s.title, mine?.artist ?: s.artist, changed, plays).toJson())
                     prefs.setWritten(s.id, now)
                 }
             }
@@ -190,7 +202,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun publish() {
-        val base = cloud
+        val base = cloud?.let { l -> l.copy(songs = SongData.withNames(l.songs, prefs::name)) }
         // was der PC schon eingelesen hat, nicht doppelt zeigen
         val local = Downloader.localSongs(getApplication()).filter { s -> base?.songs?.none { Upload.marker(s.id) in it.file } != false }
         // vorgemerkte Downloads schon jetzt in ihrer Playlist zeigen
@@ -247,16 +259,28 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val local = s.id.startsWith("yt:")
-                if (!local && (title.trim() != s.title || artist.trim() != s.artist)) prefs.setMetaChanged(s.id, System.currentTimeMillis())
+                val renamed = Edits.clean(title) != s.title || Edits.clean(artist) != s.artist
                 withContext(Dispatchers.IO) {
                     if (local) Edits.saveLocal(ctx, s.id, title.trim(), artist.trim(), cover, cuts)
                     else Edits.saveToCloud(ctx, Uri.parse(prefs.treeUri), folderId ?: error("Bibliothek zuerst aktualisieren"), s.id, title, artist, cover, cuts)
                 }
-                if (local) publish() else refresh()
+                if (!local && renamed) rename(s.id, title, artist)
+                publish()
+                if (renamed && cuts == null) updateQueue(s.id)
+                if (!local) refresh()
             } catch (e: Exception) {
                 error.value = "Nicht gespeichert (${e.message}). Wähle den Musikordner in den Einstellungen neu, damit die App schreiben darf."
             }
         }
+    }
+
+    /** Neuer Name auch in Benachrichtigung und Widget; die Wiedergabe läuft weiter. */
+    private fun updateQueue(id: String) {
+        val c = controller ?: return
+        val item = songById(id)?.takeIf { it.uri != null }?.let { mediaItem(it) } ?: return
+        fun cuts(m: MediaItem) = m.mediaMetadata.extras?.getString("cuts").orEmpty()
+        // andere Datei (Schnitt inzwischen fertig) würde den laufenden Song neu starten: dann bleibt der alte Eintrag
+        for (i in 0 until c.mediaItemCount) c.getMediaItemAt(i).let { if (it.mediaId == id && cuts(it) == cuts(item)) c.replaceMediaItem(i, item) }
     }
 
     /** Songs in eine Playlist legen; gibt es sie noch nicht, entsteht sie (am PC beim nächsten Öffnen, wie dort). */
@@ -495,25 +519,26 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun mediaItem(s: Song): MediaItem {
+        // geschnittene Kopie, falls fertig; sonst die Quelle und beim Abspielen überspringen
+        val baked = s.cuts.takeIf { it.isNotEmpty() }?.let { Cuts.file(cutDir, s.id, it) }?.takeIf { it.exists() }
+        return MediaItem.Builder()
+            .setMediaId(s.id)
+            .setUri(baked?.let { Uri.fromFile(it) } ?: s.uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder().setTitle(s.title).setArtist(s.artist).setArtworkUri(s.coverUri)
+                    .setExtras(Bundle().apply { putString("cuts", if (baked != null) "" else s.cuts) }).build(),
+            )
+            .build()
+    }
+
     /** Liste ab Position [index] abspielen (nur Songs, deren Datei im Ordner gefunden wurde). */
     fun play(list: List<Song>, index: Int) {
         val c = controller ?: return
         val playable = list.filter { it.uri != null }
         if (playable.isEmpty()) return
         val start = playable.indexOfFirst { it.id == list.getOrNull(index)?.id }.coerceAtLeast(0)
-        val items = playable.map { s ->
-            // geschnittene Kopie, falls fertig; sonst die Quelle und beim Abspielen überspringen
-            val baked = s.cuts.takeIf { it.isNotEmpty() }?.let { Cuts.file(cutDir, s.id, it) }?.takeIf { it.exists() }
-            MediaItem.Builder()
-                .setMediaId(s.id)
-                .setUri(baked?.let { Uri.fromFile(it) } ?: s.uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder().setTitle(s.title).setArtist(s.artist).setArtworkUri(s.coverUri)
-                        .setExtras(Bundle().apply { putString("cuts", if (baked != null) "" else s.cuts) }).build(),
-                )
-                .build()
-        }
-        c.setMediaItems(items, start, 0L)
+        c.setMediaItems(playable.map { mediaItem(it) }, start, 0L)
         c.prepare()
         c.play()
         showNow.value = true

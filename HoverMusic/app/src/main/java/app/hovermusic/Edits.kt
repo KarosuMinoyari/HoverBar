@@ -130,10 +130,12 @@ object Edits {
         text.lineSequence().map { it.trimEnd('\r').split('\t') }.filter { it.size >= 4 }
             .associate { it[0] to Edit(it[0], it[1], it[2], it[3], it.getOrNull(4) ?: "") }
 
+    /** Keine Tabs und Zeilenumbrüche, wie es die Datei und der PC brauchen. */
+    fun clean(s: String) = s.replace(Regex("[\\t\\r\\n]"), " ").trim()
+
     /** Neue Änderung dazunehmen; ein früheres Cover desselben Songs bleibt, wenn kein neues kommt. */
     fun merge(text: String, e: Edit, keepCuts: Boolean = false): String {
         val all = parse(text).toMutableMap()
-        fun clean(s: String) = s.replace(Regex("[\\t\\r\\n]"), " ").trim()
         val old = all[e.id]
         val cuts = if (keepCuts) old?.cuts ?: "" else e.cuts
         all[e.id] = Edit(e.id, clean(e.title), clean(e.artist), e.cover.ifEmpty { old?.cover ?: "" }, cuts)
@@ -202,10 +204,10 @@ object Edits {
 
     /**
      * Wurde ein Handy-Download bearbeitet, bevor der PC ihn eingelesen hatte, steht die Änderung nur auf dem Handy.
-     * Sobald der Song in der Bibliothek vom PC auftaucht, wird sie nachgereicht. Liefert die Anzahl.
+     * Sobald der Song in der Bibliothek vom PC auftaucht, wird sie nachgereicht. Liefert die Songs vom PC mit den Namen vom Handy.
      */
-    fun forwardDownloadEdits(ctx: Context, tree: Uri, folderId: String, local: List<Song>, cloud: Library): Int {
-        var count = 0
+    fun forwardDownloadEdits(ctx: Context, tree: Uri, folderId: String, local: List<Song>, cloud: Library): List<Song> {
+        val out = ArrayList<Song>()
         for (s in local) {
             val info = File(Downloader.dir(ctx), s.id.removePrefix("yt:") + ".info.json")
             val o = runCatching { JSONObject(info.readText()) }.getOrNull() ?: continue
@@ -215,9 +217,9 @@ object Edits {
             o.remove("hm_edited")
             o.remove("hm_cover")
             info.writeText(o.toString())
-            count++
+            out.add(onPc.copy(title = s.title, artist = s.artist))
         }
-        return count
+        return out
     }
 
     /** Änderung eines auf dem Handy geladenen Songs. */
