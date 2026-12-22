@@ -34,6 +34,20 @@ class SongDataTest {
     }
 
     @Test
+    fun renameGoesIntoLibraryFile() {
+        val pc = """{"version":1,"songs":[{"id":"a","file":"A/A.mp3","title":"Alt","artist":"X","plays":3},{"id":"b","file":"b.mp3","title":"B","artist":""}],"playlists":[{"name":"P","songs":["a"]}]}"""
+        val name = { id: String -> if (id == "a") SongData("a", "Neu", "Y", 200, 0) else null }
+        val out = SongData.renameInLibrary(pc, name)!!
+        val lib = LibraryLoader.parseCached(out)
+        assertEquals(listOf("Neu", "B"), lib.songs.map { it.title })
+        assertEquals(listOf("Y", 3, "A/A.mp3"), lib.byId["a"]!!.let { listOf(it.artist, it.pcPlays, it.file) })
+        assertEquals(listOf("a"), lib.playlists[0].songIds)
+        assertEquals(setOf("a"), SongData.renamedInLibrary(out))  // vom Handy, vom PC noch nicht bestätigt
+        assertEquals(emptySet<String>(), SongData.renamedInLibrary(pc))
+        assertNull(SongData.renameInLibrary(out, name))           // nichts mehr zu tun
+    }
+
+    @Test
     fun playCountsOnlyAfterTenSeconds() {
         var t = 0L
         val c = PlayCounter(clock = { t })

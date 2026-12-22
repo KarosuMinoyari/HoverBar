@@ -26,6 +26,29 @@ data class SongData(val id: String, val title: String, val artist: String, val c
         fun withNames(songs: List<Song>, name: (String) -> SongData?): List<Song> =
             songs.map { s -> name(s.id)?.let { s.copy(title = it.title, artist = it.artist) } ?: s }
 
+        private const val BY_PHONE = "renamedByPhone"  // HoverBar am PC schreibt die Datei ohne diese Marke neu
+
+        /** Namen vom Handy in die Bibliotheksdatei ([text]) eintragen; null, wenn schon alles stimmt. */
+        fun renameInLibrary(text: String, name: (String) -> SongData?): String? {
+            val root = JSONObject(text)
+            val songs = root.optJSONArray("songs") ?: return null
+            var changed = false
+            for (i in 0 until songs.length()) {
+                val o = songs.getJSONObject(i)
+                val n = name(o.getString("id")) ?: continue
+                if (o.optString("title") == n.title && o.optString("artist") == n.artist) continue
+                o.put("title", n.title).put("artist", n.artist).put(BY_PHONE, true)
+                changed = true
+            }
+            return if (changed) root.toString(1) + "\n" else null
+        }
+
+        /** Songs, deren Namen das Handy eingetragen und der PC noch nicht bestätigt hat. */
+        fun renamedInLibrary(text: String): Set<String> {
+            val songs = JSONObject(text).optJSONArray("songs") ?: return emptySet()
+            return (0 until songs.length()).map { songs.getJSONObject(it) }.filter { it.optBoolean(BY_PHONE) }.map { it.getString("id") }.toSet()
+        }
+
         /** Ist die Änderung vom Handy ([mine]) erledigt? Der PC hat sie übernommen ([listed] = Song laut Bibliotheksdatei) oder danach selbst umbenannt ([pc]). */
         fun settled(mine: SongData, listed: Song?, pc: SongData?): Boolean =
             (listed != null && listed.title == mine.title && listed.artist == mine.artist) || (pc != null && pc.changed > mine.changed)

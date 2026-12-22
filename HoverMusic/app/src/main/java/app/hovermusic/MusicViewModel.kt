@@ -172,33 +172,48 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val ctx = getApplication<Application>()
         try {
             withContext(Dispatchers.IO) {
-                val listed = LibraryLoader.parseCached(loaded.rawJson).byId
+                // Namen, die das Handy selbst in die Bibliotheksdatei geschrieben hat, hat der PC noch nicht übernommen
+                val own = SongData.renamedInLibrary(loaded.rawJson)
+                val listed = LibraryLoader.parseCached(loaded.rawJson).byId - own
                 for (s in loaded.library.songs) {
                     prefs.name(s.id)?.let { mine ->
                         val pc = Edits.readInSongFolder(ctx, tree, loaded.folderId, s.file, SongData.PC_FILE)?.let { SongData.parse(it) }
                         if (SongData.settled(mine, listed[s.id], pc)) prefs.setName(s.id, null)
                     }
-                    if ('/' !in s.file || s.id.startsWith("yt:")) continue
-                    var plays = prefs.plays(s.id)
-                    // nur eine noch offene Änderung bekommt einen Zeitstempel, sonst setzt der PC neuere Namen auf alte zurück
-                    val mine = prefs.name(s.id)
-                    val changed = mine?.changed ?: 0L
-                    val before = prefs.written(s.id)
-                    if (before == null) {
-                        // erste Runde mit dieser Installation: Wiedergaben aus einer früheren Installation übernehmen
-                        val old = Edits.readInSongFolder(ctx, tree, loaded.folderId, s.file, SongData.PHONE_FILE)?.let { SongData.parse(it) }
-                        if (old != null && old.plays > 0) { plays += old.plays; prefs.setPlays(s.id, plays) }
-                        if (old == null && plays == 0 && changed == 0L) { prefs.setWritten(s.id, "0|0"); continue }
-                    }
-                    val now = "$plays|$changed"
-                    if (now == before) continue
-                    Edits.writeInSongFolder(ctx, tree, loaded.folderId, s.file, SongData.PHONE_FILE, SongData(s.id, mine?.title ?: s.title, mine?.artist ?: s.artist, changed, plays).toJson())
-                    prefs.setWritten(s.id, now)
                 }
+                pushNames(ctx, tree, loaded.folderId)
+                for (s in loaded.library.songs) writePhoneFile(ctx, tree, loaded.folderId, s)
             }
         } catch (e: Exception) {
-            error.value = "Wiedergaben nicht in die Cloud gelegt (${e.message}). Wähle den Musikordner in den Einstellungen neu, damit die App schreiben darf."
+            error.value = "Namen und Wiedergaben nicht in die Cloud gelegt (${e.message}). Wähle den Musikordner in den Einstellungen neu, damit die App schreiben darf."
         }
+    }
+
+    private val nameLock = Mutex()
+
+    /** Noch offene Namen vom Handy auch in die Bibliotheksdatei schreiben, damit die Cloud überall denselben Stand zeigt. */
+    private suspend fun pushNames(ctx: Application, tree: Uri, folderId: String) = nameLock.withLock {
+        Edits.updateInFolder(ctx, tree, folderId, LibraryLoader.FILE_NAME) { SongData.renameInLibrary(it, prefs::name) }
+    }
+
+    /** HoverMusic.json eines Songs schreiben, wenn sich Name oder Wiedergaben geändert haben. */
+    private suspend fun writePhoneFile(ctx: Application, tree: Uri, folderId: String, s: Song): Unit = nameLock.withLock {
+        if ('/' !in s.file || s.id.startsWith("yt:")) return@withLock
+        var plays = prefs.plays(s.id)
+        // nur eine noch offene Änderung bekommt einen Zeitstempel, sonst setzt der PC neuere Namen auf alte zurück
+        val mine = prefs.name(s.id)
+        val changed = mine?.changed ?: 0L
+        val before = prefs.written(s.id)
+        if (before == null) {
+            // erste Runde mit dieser Installation: Wiedergaben aus einer früheren Installation übernehmen
+            val old = Edits.readInSongFolder(ctx, tree, folderId, s.file, SongData.PHONE_FILE)?.let { SongData.parse(it) }
+            if (old != null && old.plays > 0) { plays += old.plays; prefs.setPlays(s.id, plays) }
+            if (old == null && plays == 0 && changed == 0L) { prefs.setWritten(s.id, "0|0"); return@withLock }
+        }
+        val now = "$plays|$changed"
+        if (now == before) return@withLock
+        Edits.writeInSongFolder(ctx, tree, folderId, s.file, SongData.PHONE_FILE, SongData(s.id, mine?.title ?: s.title, mine?.artist ?: s.artist, changed, plays).toJson())
+        prefs.setWritten(s.id, now)
     }
 
     private fun publish() {
@@ -267,6 +282,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 if (!local && renamed) rename(s.id, title, artist)
                 publish()
                 if (renamed && cuts == null) updateQueue(s.id)
+                if (!local && renamed) withContext(Dispatchers.IO) {  // gleich in die Cloud; klappt es nicht, holt refresh() es nach und meldet Fehler
+                    runCatching {
+                        val tree = Uri.parse(prefs.treeUri)
+                        val root = folderId ?: return@runCatching
+                        pushNames(ctx, tree, root)
+                        writePhoneFile(ctx, tree, root, s)
+                    }
+                }
                 if (!local) refresh()
             } catch (e: Exception) {
                 error.value = "Nicht gespeichert (${e.message}). Wähle den Musikordner in den Einstellungen neu, damit die App schreiben darf."

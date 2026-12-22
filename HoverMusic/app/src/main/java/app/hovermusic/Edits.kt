@@ -97,6 +97,19 @@ object Edits {
         write(ctx, target, text.toByteArray(Charsets.UTF_8))
     }
 
+    /** Vorhandene Datei [name] im Ordner [folderId] frisch lesen und ändern; [change] liefert null, wenn nichts zu tun ist. */
+    fun updateInFolder(ctx: Context, tree: Uri, folderId: String, name: String, change: (String) -> String?) {
+        val u = child(ctx, tree, folderId, name) ?: return
+        val old = ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } ?: error("$name nicht lesbar")
+        val new = change(old.toString(Charsets.UTF_8)) ?: return
+        try {
+            write(ctx, u, new.toByteArray(Charsets.UTF_8))
+        } catch (e: Exception) {
+            runCatching { write(ctx, u, old) }  // keine halbe Datei liegen lassen
+            throw e
+        }
+    }
+
     /** Datei [source] unter [name] in den Ordner [folderId] kopieren (nichts überschreiben: gibt es sie schon, bleibt sie). */
     fun copyIntoFolder(ctx: Context, tree: Uri, folderId: String, name: String, source: Uri) {
         if (child(ctx, tree, folderId, name) != null) return

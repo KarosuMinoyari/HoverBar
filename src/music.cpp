@@ -2006,14 +2006,12 @@ void Music_LoadLyrics(const std::wstring& id, bool online) {
 // ---------------------------------------------------------------- Musik-Sync (Cloud-Ordner + Bibliotheksdatei)
 static std::atomic<bool> g_syncExport{false};
 static std::vector<std::wstring> g_favIds;
-static std::string g_lastBody;       // zuletzt geschriebener Inhalt (ohne Zeitstempel): unverändert -> nichts neu hochladen
 static std::wstring g_syncInfo;
 static SRWLOCK g_syncLock = SRWLOCK_INIT;
 static SyncStatus g_syncSt;
 
 void Music_SetSyncExport(bool on) {
     g_syncExport = on;
-    g_lastBody.clear();
 }
 bool Music_SyncExportOn() { return g_syncExport; }
 void Music_SetFavorites(const std::vector<std::wstring>& ids) { g_favIds = ids; }
@@ -2205,12 +2203,13 @@ bool Music_ExportLibrary() {
     GetLocalTime(&st);
     wchar_t hm[16];
     swprintf(hm, 16, L"%02d:%02d", st.wHour, st.wMinute);
-    if (body != g_lastBody || GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    // nur schreiben, wenn die Datei etwas anderes enthält (sonst lädt das Cloud-Programm jedes Mal hoch); auch HoverMusic trägt dort Namen ein
+    std::vector<BYTE> disk;
+    if (!ReadAll(file, disk) || std::string(disk.begin(), disk.end()).find(body) == std::string::npos) {
         char ts[40];
         sprintf_s(ts, "%04d-%02d-%02dT%02d:%02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         std::string out = std::string("{\n  \"format\": \"HoverBar-Bibliothek\",\n  \"version\": 1,\n  \"updated\": \"") + ts + "\",\n" + body + "}\n";
         if (!WriteAtomic(file, out)) return false;
-        g_lastBody = body;
         g_syncInfo = std::to_wstring(listed.size()) + (listed.size() == 1 ? L" Song" : L" Songs") + L" · Bibliothek " + hm;
     } else if (g_syncInfo.empty()) {
         g_syncInfo = std::to_wstring(listed.size()) + L" Songs · Bibliothek aktuell";
