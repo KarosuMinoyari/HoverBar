@@ -13,6 +13,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -25,18 +26,36 @@ import androidx.media3.session.SessionToken
 import java.util.concurrent.Executors
 
 /** Einstellungen eines einzelnen Widgets. */
-data class WidgetStyle(val color: Int = 0, val size: Int = 1, val progress: Boolean = false, val filled: Boolean = true) {
+data class WidgetStyle(
+    val color: Int = 0, val size: Int = 1, val progress: Boolean = false, val filled: Boolean = true,
+    val hex: List<Int> = defaultHex, val notes: Boolean = true,
+) {
     fun save(ctx: Context, id: Int) {
         ctx.getSharedPreferences("widget", Context.MODE_PRIVATE).edit()
-            .putInt("color$id", color).putInt("size$id", size).putBoolean("progress$id", progress).putBoolean("filled$id", filled).apply()
+            .putInt("color$id", color).putInt("size$id", size).putBoolean("progress$id", progress).putBoolean("filled$id", filled)
+            .putString("hex$id", hex.joinToString(",")).putBoolean("notes$id", notes).apply()
     }
 
     companion object {
+        // Stellen in [hex], den frei wählbaren Farben von Schallplatte und Boxen
+        const val PLAY = 0
+        const val NEXT = 1
+        const val PREV = 2
+        const val INK = 3
+        const val BACK = 4  // nur zu sehen, wenn [filled]
+        val defaultHex = listOf(0xFF8E6CFF, 0xFFE0558F, 0xFF4C8DFF, 0xFFF5F5F8, 0xFF14141C).map { it.toInt() }
+
+        /** „#4C8DFF“ oder „4c8dff“; null, wenn es keine Farbe ist. */
+        fun parseHex(s: String): Int? =
+            s.trim().removePrefix("#").takeIf { Regex("[0-9a-fA-F]{6}").matches(it) }?.let { it.toInt(16) or 0xFF000000.toInt() }
+
         val colors = listOf(0xFF191922, 0xFF4C8DFF, 0xFF8E6CFF, 0xFFE0558F, 0xFFE0654C, 0xFF2FA77A, 0xFFF5F5F8, 0xFF000000).map { it.toInt() }
 
         fun load(ctx: Context, id: Int): WidgetStyle {
             val p = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
-            return WidgetStyle(p.getInt("color$id", 0), p.getInt("size$id", 1), p.getBoolean("progress$id", false), p.getBoolean("filled$id", true))
+            return WidgetStyle(p.getInt("color$id", 0), p.getInt("size$id", 1), p.getBoolean("progress$id", false), p.getBoolean("filled$id", true),
+                p.getString("hex$id", null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == defaultHex.size } ?: defaultHex,
+                p.getBoolean("notes$id", true))
         }
 
         /** Schrift/Symbole auf einer gefüllten Fläche: dunkel auf hell, sonst weiß. */
@@ -58,11 +77,19 @@ object Widgets {
     private var coverKey = ""
     private var coverBitmap: Bitmap? = null
 
-    private fun ids(ctx: Context): IntArray = AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, WidgetProvider::class.java))
+    private fun ids(ctx: Context): List<Int> = listOf(WidgetProvider::class.java, VinylWidget::class.java, BoxWidget::class.java)
+        .flatMap { AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, it)).toList() }
+
+    /** Schallplatte (true), Boxen (false) oder das schlichte Widget (null). */
+    fun vinyl(ctx: Context, id: Int): Boolean? = when (AppWidgetManager.getInstance(ctx).getAppWidgetInfo(id)?.provider?.className) {
+        VinylWidget::class.java.name -> true
+        BoxWidget::class.java.name -> false
+        else -> null
+    }
 
     fun wantsProgress(ctx: Context) = ids(ctx).any { WidgetStyle.load(ctx, it).progress }
 
-    private fun load(ctx: Context): NowState {
+    fun load(ctx: Context): NowState {
         val p = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
         return NowState(
             p.getString("title", "") ?: "", p.getString("artist", "") ?: "", p.getString("cover", "") ?: "",
@@ -87,7 +114,18 @@ object Widgets {
             val s = load(app)
             val cover = cover(app, s.cover)
             val manager = AppWidgetManager.getInstance(app)
-            for (id in ids(app)) manager.updateAppWidget(id, views(app, WidgetStyle.load(app, id), s, cover, layoutFor(manager, id)))
+            for (id in ids(app)) {
+                val style = WidgetStyle.load(app, id)
+                val vinyl = vinyl(app, id)
+                manager.updateAppWidget(id, if (vinyl == null) views(app, style, s, cover, layoutFor(manager, id)) else {
+                    // shortcut: nur die aktuelle Ausrichtung; dreht sich der Startbildschirm mit, passt es erst nach dem nächsten Neuzeichnen
+                    val o = manager.getAppWidgetOptions(id)
+                    val land = app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                    val w = o.getInt(if (land) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+                    val h = o.getInt(if (land) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+                    artViews(app, style, s, cover, vinyl, if (w > 0) w else 320, if (h > 0) h else 170)
+                })
+            }
         }
     }
 
@@ -102,7 +140,8 @@ object Widgets {
         }
     }
 
-    private fun cover(ctx: Context, uri: String): Bitmap? {
+    @Synchronized
+    fun cover(ctx: Context, uri: String): Bitmap? {
         if (uri == coverKey) return coverBitmap
         val bmp = runCatching {
             val u = Uri.parse(uri)
@@ -139,6 +178,65 @@ object Widgets {
         return bmp
     }
 
+    private fun open(ctx: Context) = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun command(ctx: Context, name: String) = PendingIntent.getBroadcast(
+        ctx, name.hashCode(), Intent(ctx, WidgetProvider::class.java).setAction("app.hovermusic.widget.$name"), PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** Schallplatte oder Boxen in der Größe [wDp] x [hDp]; auch für die Vorschau beim Anpassen. */
+    fun artViews(ctx: Context, style: WidgetStyle, s: NowState, cover: Bitmap?, vinyl: Boolean, wDp: Int, hDp: Int): RemoteViews {
+        val screen = ctx.resources.displayMetrics
+        val real = WidgetGeo(wDp * screen.density, hDp * screen.density, screen.density, vinyl)
+        // Android lehnt Widgets ab, deren Bilder zusammen mehr als 1,5 Bildschirme groß sind: sehr große gröber zeichnen
+        val scale = minOf(1f, kotlin.math.sqrt(0.3f * screen.widthPixels * screen.heightPixels / (real.w * real.h)))
+        val art = WidgetArt(WidgetGeo(real.w * scale, real.h * scale, real.dp * scale, vinyl), style)
+        val travel = vinyl && style.notes && s.playing
+
+        val v = RemoteViews(ctx.packageName, if (s.playing) R.layout.widget_art_playing else R.layout.widget_art)
+        v.setImageViewBitmap(R.id.w_base, art.base(cover, still = vinyl && style.notes && !s.playing))
+        v.setImageViewBitmap(R.id.w_front, art.front(s.playing))
+        fun place(view: Int, b: Box) = v.setViewPadding(view, b.l.toInt(), b.t.toInt(), (real.w - b.r).toInt(), (real.h - b.b).toInt())
+        v.setViewVisibility(R.id.w_notes_area, if (travel) View.VISIBLE else View.GONE)
+        if (travel) {
+            place(R.id.w_notes_area, real.notes)
+            val strip = art.strip()
+            for (view in listOf(R.id.w_notes_a, R.id.w_notes_b)) v.setImageViewBitmap(view, strip)
+        }
+        v.setViewVisibility(R.id.w_disc_area, if (vinyl) View.VISIBLE else View.GONE)
+        if (vinyl) {
+            place(R.id.w_disc_area, real.cover)
+            val disc = art.disc(cover)
+            v.setViewVisibility(R.id.w_disc_run, if (s.playing) View.VISIBLE else View.GONE)
+            v.setViewVisibility(R.id.w_disc_still, if (s.playing) View.GONE else View.VISIBLE)
+            for (view in listOf(R.id.w_disc_a, R.id.w_disc_b, R.id.w_disc_still)) v.setImageViewBitmap(view, disc)
+        }
+
+        val ink = style.hex[WidgetStyle.INK]
+        place(R.id.w_text_area, real.text)
+        v.setTextViewText(R.id.w_title, s.title.ifEmpty { "HoverMusic" })
+        v.setTextViewText(R.id.w_artist, s.artist)
+        for (view in listOf(R.id.w_title, R.id.w_artist)) {
+            v.setTextColor(view, ink)
+            v.setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_PX, minOf(real.text.h * 0.5f, 18 * real.dp))
+        }
+        v.setInt(R.id.w_divider, "setBackgroundColor", ink)
+        val shown = if (s.artist.isEmpty()) View.GONE else View.VISIBLE
+        v.setViewVisibility(R.id.w_divider, shown)
+        v.setViewVisibility(R.id.w_artist, shown)
+
+        v.setOnClickPendingIntent(R.id.w_root, open(ctx))
+        for ((area, view, box) in listOf(
+            Triple(R.id.w_prev_area, R.id.w_prev to "prev", real.prev),
+            Triple(R.id.w_play_area, R.id.w_play to "toggle", real.play),
+            Triple(R.id.w_next_area, R.id.w_next to "next", real.next),
+        )) {
+            place(area, box)
+            v.setOnClickPendingIntent(view.first, if (s.active) command(ctx, view.second) else open(ctx))
+        }
+        return v
+    }
+
     private fun views(ctx: Context, style: WidgetStyle, s: NowState, cover: Bitmap?, layout: Int): RemoteViews {
         val v = RemoteViews(ctx.packageName, layout)
         val chosen = WidgetStyle.colors[style.color.coerceIn(0, WidgetStyle.colors.lastIndex)]
@@ -157,7 +255,7 @@ object Widgets {
         v.setTextViewTextSize(R.id.w_artist, TypedValue.COMPLEX_UNIT_SP, sp - 2)
 
         val pad = (listOf(11, 7, 2)[style.size.coerceIn(0, 2)] * ctx.resources.displayMetrics.density).toInt()
-        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = open(ctx)
         for ((view, command) in listOf(R.id.w_prev to "prev", R.id.w_play to "toggle", R.id.w_next to "next")) {
             val icon = when (command) {
                 "prev" -> R.drawable.ic_w_prev
@@ -173,14 +271,7 @@ object Widgets {
             }
             v.setViewPadding(view, pad, pad, pad, pad)
             // ohne laufende Wiedergabe gibt es nichts zu steuern: dann öffnet der Knopf die App
-            v.setOnClickPendingIntent(
-                view,
-                if (!s.active) open
-                else PendingIntent.getBroadcast(
-                    ctx, command.hashCode(), Intent(ctx, WidgetProvider::class.java).setAction("app.hovermusic.widget.$command"),
-                    PendingIntent.FLAG_IMMUTABLE,
-                ),
-            )
+            v.setOnClickPendingIntent(view, if (!s.active) open else command(ctx, command))
         }
         v.setOnClickPendingIntent(R.id.w_cover, open)
         v.setViewVisibility(R.id.w_progress, if (style.progress) View.VISIBLE else View.GONE)
@@ -189,7 +280,11 @@ object Widgets {
     }
 }
 
-class WidgetProvider : AppWidgetProvider() {
+/** Eigene Klassen, damit jedes Aussehen einzeln in der Widget-Auswahl steht. */
+class VinylWidget : WidgetProvider()
+class BoxWidget : WidgetProvider()
+
+open class WidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) = Widgets.redraw(context)
 
     // Größe geändert: passendes Layout wählen
