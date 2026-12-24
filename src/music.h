@@ -62,8 +62,9 @@ void Music_ToolCheckLocal(HWND notify);  // nur die installierte Version ermitte
 struct WaveResult {  // MUSIC_WAVE: Lautstärke-Spitzen (0..1) gleichmäßig über den Song
     std::wstring songId;
     std::vector<float> peaks;
+    bool full = false;  // Welle des Originals statt der jetzigen Datei
 };
-void Music_LoadWave(const std::wstring& id, int buckets);  // im Hintergrund, Ergebnis als MUSIC_WAVE
+void Music_LoadWave(const std::wstring& id, int buckets, bool full = false);  // im Hintergrund, Ergebnis als MUSIC_WAVE
 
 struct Song {
     std::wstring id, file, title, artist, cover, url;
@@ -125,8 +126,12 @@ void Music_Search(const std::wstring& query);             // YouTube durchsuchen
 void Music_FindPreview(const std::wstring& video);
 void Music_AddToPlaylist(const std::wstring& name, const std::wstring& id);  // Playlist anlegen, falls es sie nicht gibt
 void Music_PlayPreview(const std::wstring& url);           // 30-s-Hörprobe; leer = stoppen
-// So klänge der Schnitt (ohne die Datei zu ändern): je 4 s vor und nach der Lücke, bei keepInside nur die Auswahl
-bool Music_PreviewCut(const std::wstring& id, double from, double to, bool keepInside);
+// Schnitte in Sekunden, bezogen auf das Original (die ungeschnittene Datei)
+using CutList = std::vector<std::pair<double, double>>;
+bool Music_Cuts(const std::wstring& id, CutList& cuts, double& length);    // false: nicht schneidbar; length = Länge des Originals
+bool Music_SetCuts(const std::wstring& id, const CutList& cuts);           // Datei neu aus dem Original; leer = wieder wie das Original
+// So klänge es mit diesen Schnitten (ohne die Datei zu ändern): je 4 s um die Stelle seam, bei seam < 0 alles
+bool Music_PreviewCut(const std::wstring& id, const CutList& cuts, double seam, bool full);  // full = Zeiten im Original
 
 // ---- Bearbeiten
 void Music_UpdateMeta(const std::wstring& id, const std::wstring& title, const std::wstring& artist);
@@ -137,7 +142,7 @@ double Music_Length(const std::wstring& id);                               // ec
 bool Music_Trim(const std::wstring& id, double from, double to, bool keepInside);  // verlustfrei schneiden
 bool Music_Undo(const std::wstring& id);                                  // letzten Schnitt rückgängig
 int Music_UndoCount(const std::wstring& id);
-void Player_Preview(const std::wstring& id, double from, double to);      // Ausschnitt probehören
+void Player_Preview(const std::wstring& id, double from, double to, bool full = false);      // Ausschnitt probehören
 
 // ---- Wiedergabe
 struct PlayerState {

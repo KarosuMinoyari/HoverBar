@@ -492,6 +492,7 @@ struct State {
     int editField = 0;                           // 1 = Titel, 2 = Künstler
     double trimLen = 0, trimA = 0, trimB = 0;    // Schneiden: Länge, Anfang, Ende (Sekunden)
     int trimHandle = 0;                          // 1 = Anfang, 2 = Ende wird gezogen
+    bool waveFull = false;                       // Schnittfenster zeigt das Original
     double trimPrevFrom = 0;                     // Start des gerade probegehörten Ausschnitts
     int trimSel = 0;                             // zuletzt gezogene Linie (Pfeiltasten verschieben sie fein)
     std::vector<float> wave;                     // Wellenform des Songs (0..1), leer solange sie lädt
@@ -976,7 +977,8 @@ static DWORD WINAPI LoadThread(LPVOID param) {
                         }
                         sl->Release();
                     }
-                    if (Lower(target).size() < 4 || Lower(target).substr(Lower(target).size() - 4) != L".exe") continue;
+                    std::wstring te = Lower(target.size() < 4 ? L"" : target.substr(target.size() - 4));
+                    if (te != L".exe" && te != L".cmd" && te != L".bat") continue;  // auch eigene Startskripte
                 }
                 App a;
                 a.name = fn.substr(0, dot);
@@ -7513,24 +7515,49 @@ static void OpenCutWindow() {
     const std::wstring id = g.editId;
     int i = Music_Find(id);
     if (i < 0) return;
-    auto reload = [id] {  // nach Schnitt oder Rückgängig
+    struct Cut {
+        CutList cuts;                // Schnitte der Datei, Zeiten im Original
+        double length = 0;           // Länge des Originals
+        std::vector<CutList> before; // für "Rückgängig"
+    };
+    auto st = std::make_shared<Cut>();
+    if (!Music_Cuts(id, st->cuts, st->length)) {
+        g.menuOpen = true;
+        hb::Box(g.hwnd, L"Dieser Song lässt sich nicht schneiden (keine MP3, oder die Datei „(Original)“ passt nicht dazu).", L"HoverBar",
+                MB_OK | MB_ICONWARNING | MB_TOPMOST);
+        g.menuOpen = false;
+        return;
+    }
+    auto stop = [] {  // Datei freigeben
+        if (Player_State().active) Player_Stop();
+        g.pst = PlayerState();
+        Music_PlayPreview(L"");
+    };
+    auto wave = [id] {
         g.editId = id;
-        g.trimLen = Music_Length(id);
-        g.trimA = 0;
-        g.trimB = g.trimLen;
         g.wave.clear();
-        Music_LoadWave(id, 6000);
+        Music_LoadWave(id, 6000, g.waveFull);
+    };
+    auto changed = [id, st, wave] {
+        Music_Cuts(id, st->cuts, st->length);
+        if (!g.waveFull) wave();  // das Original bleibt gleich
         BuildMusic();
         if (g.open && !g.closing) Refresh();
     };
+    g.waveFull = false;
+    wave();
     cutwin::Host host;
     host.wave = [id]() -> const std::vector<float>* { return g.editId == id ? &g.wave : nullptr; };
-    host.length = [id] { return Music_Length(id); };
-    host.undoCount = [id] { return Music_UndoCount(id); };
-    host.listen = [id](double from, double to, bool keep) {
-        if (Player_State().active) Player_Stop();
-        g.pst = PlayerState();
-        return Music_PreviewCut(id, from, to, keep);
+    host.view = [stop, wave](bool full) {
+        stop();
+        g.waveFull = full;
+        wave();
+    };
+    host.length = [id, st] { return g.waveFull ? st->length : Music_Length(id); };
+    host.cuts = [st] { return g.waveFull ? st->cuts : CutList(); };  // rote Bereiche nur beim ganzen Song
+    host.listen = [id, stop](const CutList& cuts, double seam) {
+        stop();
+        return Music_PreviewCut(id, cuts, seam, g.waveFull);
     };
     host.quiet = [] { Music_PlayPreview(L""); };
     host.toggle = [] {
@@ -7539,23 +7566,27 @@ static void OpenCutWindow() {
     };
     host.preview = [id](double from, double to) {
         Music_PlayPreview(L"");
-        Player_Preview(id, from, to);
+        Player_Preview(id, from, to, g.waveFull);
         StartDuckWatch(g.hwnd);
         g.pst = Player_State();
     };
-    host.trim = [id, reload](double from, double to, bool keep) {
-        if (Player_State().active) Player_Stop();  // Datei freigeben
-        g.pst = PlayerState();
-        bool ok = Music_Trim(id, from, to, keep);
-        if (ok) reload();
+    host.apply = [id, st, stop, changed](const CutList& cuts) {
+        stop();
+        CutList old = st->cuts;
+        bool ok = g.waveFull ? Music_SetCuts(id, cuts) : !cuts.empty();
+        if (!g.waveFull)  // Zeiten in der jetzigen Datei: von hinten schneiden, damit die vorderen gültig bleiben
+            for (size_t k = cuts.size(); ok && k-- > 0;) ok = Music_Trim(id, cuts[k].first, cuts[k].second, false);
+        if (ok) st->before.push_back(old);
+        changed();
         return ok;
     };
-    host.undo = [id, reload] {
-        if (Player_State().active) Player_Stop();
-        g.pst = PlayerState();
-        bool ok = Music_Undo(id);
-        if (ok) reload();
-        return ok;
+    host.undo = [id, st, stop, changed] {
+        if (st->before.empty()) return false;
+        stop();
+        if (!Music_SetCuts(id, st->before.back())) return false;
+        st->before.pop_back();
+        changed();
+        return true;
     };
     cutwin::Open(g.hwnd, id, Music_Songs()[i].title, g.tint, std::move(host));
     cutwin::Follow(g.curX, g.y, g.h, g.xShown, g.xHidden);
@@ -7580,7 +7611,8 @@ static void OpenSongEdit(int songIdx) {
     g.trimHandle = 0;
     g.trimSel = 0;
     g.wave.clear();
-    if (cutwin::g_ed && cutwin::g_ed->songId != s->id) cutwin::Close();  // anderer Song
+    g.waveFull = false;
+    cutwin::Close();
     Music_LoadWave(s->id, 6000);
     ShowView(View::SongEdit);
 }
@@ -10389,7 +10421,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g.open && !g.closing && (g.view == View::Settings || g.view == View::Music)) Render();
         } else if (wp == MUSIC_WAVE) {
             auto* r = (WaveResult*)lp;
-            if (r->songId == g.editId && g.view == View::SongEdit) {
+            if (r->songId == g.editId && g.view == View::SongEdit && r->full == g.waveFull) {
                 float mx = 0.01f;
                 for (float v : r->peaks) mx = std::max(mx, v);
                 g.wave = r->peaks;

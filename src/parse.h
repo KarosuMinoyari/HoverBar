@@ -30,6 +30,64 @@ inline std::vector<std::pair<int, int>> ParseCuts(const std::wstring& s) {
     return merged;
 }
 
+// Bereiche sortieren, überlappende zusammenfassen, leere weglassen
+template <class T>
+inline std::vector<std::pair<T, T>> MergeCuts(std::vector<std::pair<T, T>> cut) {
+    std::vector<std::pair<T, T>> merged;
+    std::sort(cut.begin(), cut.end());
+    for (auto& r : cut) {
+        if (r.second <= r.first) continue;
+        if (!merged.empty() && r.first <= merged.back().second) merged.back().second = std::max(merged.back().second, r.second);
+        else merged.push_back(r);
+    }
+    return merged;
+}
+
+// Welche Blöcke wurden aus dem Original (no Blöcke) entfernt, damit die jetzige Datei (nc Blöcke) herauskommt?
+// same(i, j): Block i des Originals gleich Block j von jetzt. false = die Dateien gehören nicht zusammen.
+template <class Same>
+inline bool FindCuts(size_t no, size_t nc, Same same, std::vector<std::pair<size_t, size_t>>& removed) {
+    removed.clear();
+    size_t i = 0;
+    for (size_t j = 0; j < nc;) {
+        if (i < no && same(i, j)) { i++, j++; continue; }
+        size_t need = std::min<size_t>(8, nc - j), k = i + 1;  // nach einer Lücke müssen mehrere Blöcke am Stück passen
+        for (;; k++) {
+            if (k + need > no) return false;
+            size_t n = 0;
+            while (n < need && same(k + n, j + n)) n++;
+            if (n == need) break;
+        }
+        removed.push_back({i, k});
+        i = k;
+    }
+    if (i < no) removed.push_back({i, no});
+    return true;
+}
+
+// "Xing"-Block für den Anfang einer geschnittenen MP3: nennt die Blockzahl. Ohne ihn rechnet Windows die Länge aus
+// Dateigröße und Bitrate und hört bei manchen Dateien Sekunden zu früh auf. hdr = Kopf eines Tonblocks, len = dessen Länge.
+inline std::vector<unsigned char> InfoFrame(const unsigned char* hdr, size_t len, unsigned frames, unsigned bytes) {
+    bool mpeg1 = ((hdr[1] >> 3) & 3) == 3, mono = (hdr[3] >> 6) == 3;
+    size_t off = 4 + (mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+    size_t n = len - ((hdr[2] >> 1) & 1);  // ohne Füllbyte
+    if (n < off + 16) return {};
+    std::vector<unsigned char> f(n, 0);
+    f[0] = hdr[0];
+    f[1] = hdr[1] | 1;  // ohne Prüfsumme
+    f[2] = hdr[2] & ~2;
+    f[3] = hdr[3];
+    const char* tag = "Xing";  // mit "Info" rechnet Windows weiter über die Bitrate
+    for (int i = 0; i < 4; i++) f[off + i] = tag[i];
+    f[off + 7] = 3;  // Blockzahl und Bytezahl folgen
+    unsigned total = bytes + (unsigned)n;
+    for (int i = 0; i < 4; i++) {
+        f[off + 8 + i] = (unsigned char)(frames >> (24 - 8 * i));
+        f[off + 12 + i] = (unsigned char)(total >> (24 - 8 * i));
+    }
+    return f;
+}
+
 // Zeile eines Songtexts mit neuem Zeitstempel [mm:ss.hh] versehen; vorhandene Zeitstempel davor fallen weg
 inline std::wstring StampLine(std::wstring line, double seconds) {
     while (!line.empty() && line[0] == L'[') {

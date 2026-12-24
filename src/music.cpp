@@ -365,6 +365,20 @@ static void WriteId3(const Song& s) {
 
 // ---------------------------------------------------------------- Schneiden (verlustfrei, ganze MP3-Frames)
 
+// vor die Tonblöcke (ab Position audio) den Längen-Block setzen
+static void AddInfoFrame(std::vector<BYTE>& out, size_t audio, size_t frames) {
+    if (out.size() < audio + 4) return;
+    BYTE b2 = out[audio + 2];
+    static const int br1[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
+    static const int br2[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
+    static const int sr1[3] = {44100, 48000, 32000};
+    int ver = (out[audio + 1] >> 3) & 3, si = (b2 >> 2) & 3;
+    if (ver == 1 || si == 3) return;
+    size_t len = (size_t)((ver == 3 ? 144 : 72) * (ver == 3 ? br1 : br2)[b2 >> 4] * 1000 / (sr1[si] / (ver == 3 ? 1 : ver == 2 ? 2 : 4)) + ((b2 >> 1) & 1));
+    std::vector<BYTE> info = InfoFrame(&out[audio], len, (unsigned)frames, (unsigned)(out.size() - audio));
+    out.insert(out.begin() + audio, info.begin(), info.end());
+}
+
 // Frames (Position, Länge) einer MP3 finden; liefert Sekunden pro Frame
 static double ParseMp3(const std::vector<BYTE>& d, size_t& audio, std::vector<std::pair<size_t, size_t>>& fr) {
     static const int br1[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
@@ -401,6 +415,12 @@ static double ParseMp3(const std::vector<BYTE>& d, size_t& audio, std::vector<st
     return spf;
 }
 
+// die ungeschnittene Datei, solange es eine gibt; sonst der Song selbst
+static std::wstring SourceFile(const std::wstring& file) {
+    std::wstring orig = OriginalPath(file);
+    return GetFileAttributesW(orig.c_str()) != INVALID_FILE_ATTRIBUTES ? orig : file;
+}
+
 double Music_Length(const std::wstring& id) {
     int i = Music_Find(id);
     std::vector<BYTE> d;
@@ -415,6 +435,7 @@ double Music_Length(const std::wstring& id) {
 struct WaveJob {
     std::wstring id, file;
     int buckets;
+    bool full;
 };
 static DWORD WINAPI WaveThread(LPVOID p) {
     auto* job = (WaveJob*)p;
@@ -422,6 +443,7 @@ static DWORD WINAPI WaveThread(LPVOID p) {
     MFStartup(MF_VERSION, MFSTARTUP_LITE);
     auto* res = new WaveResult;
     res->songId = job->id;
+    res->full = job->full;
     res->peaks.assign(job->buckets, 0.f);
     IMFSourceReader* rd = nullptr;
     IMFMediaType* pcm = nullptr;
@@ -488,10 +510,10 @@ static DWORD WINAPI WaveThread(LPVOID p) {
     return 0;
 }
 
-void Music_LoadWave(const std::wstring& id, int buckets) {
+void Music_LoadWave(const std::wstring& id, int buckets, bool full) {
     int i = Music_Find(id);
     if (i < 0 || buckets <= 0) return;
-    auto* job = new WaveJob{id, g_songs[i].file, buckets};
+    auto* job = new WaveJob{id, full ? SourceFile(g_songs[i].file) : g_songs[i].file, buckets, full};
     HANDLE t = CreateThread(nullptr, 0, WaveThread, job, 0, nullptr);
     if (t) CloseHandle(t);
     else delete job;
@@ -541,11 +563,89 @@ bool Music_Trim(const std::wstring& id, double from, double to, bool keepInside)
         bool inside = k >= a && k < b;
         if (inside == keepInside) out.insert(out.end(), d.begin() + fr[k].first, d.begin() + fr[k].first + fr[k].second);
     }
+    AddInfoFrame(out, audio, keep);
     if (!WriteAtomic(g_songs[i].file, out.data(), out.size())) {
         DeleteFileW(UndoFile(id, Music_UndoCount(id)).c_str());
         return false;
     }
     g_songs[i].duration = (int)(keep * spf + 0.5);
+    Music_Save();
+    return true;
+}
+
+struct Mp3 {
+    std::vector<BYTE> d;
+    size_t audio = 0;
+    std::vector<std::pair<size_t, size_t>> fr;
+    double spf = 0;
+    bool load(const std::wstring& file) {
+        if (!IsMp3(file) || !ReadAll(file, d)) return false;
+        spf = ParseMp3(d, audio, fr);
+        return spf > 0 && !fr.empty();
+    }
+    void append(std::vector<BYTE>& out, size_t k) const { out.insert(out.end(), d.begin() + fr[k].first, d.begin() + fr[k].first + fr[k].second); }
+};
+
+// Song und Original laden und die entfernten Blöcke bestimmen
+static bool LoadWithOriginal(const std::wstring& file, Mp3& now, Mp3& orig, std::vector<std::pair<size_t, size_t>>& removed) {
+    if (!now.load(file) || !orig.load(SourceFile(file))) return false;
+    return FindCuts(orig.fr.size(), now.fr.size(), [&](size_t i, size_t j) {
+        return orig.fr[i].second == now.fr[j].second && !memcmp(&orig.d[orig.fr[i].first], &now.d[now.fr[j].first], now.fr[j].second);
+    }, removed);
+}
+
+// Sekunden -> Blöcke, zusammengefasst
+static std::vector<std::pair<size_t, size_t>> CutFrames(const CutList& cuts, const Mp3& m) {
+    std::vector<std::pair<size_t, size_t>> r;
+    for (auto& c : cuts)
+        r.push_back({std::min(m.fr.size(), (size_t)std::max(0.0, c.first / m.spf + 0.5)), std::min(m.fr.size(), (size_t)std::max(0.0, c.second / m.spf + 0.5))});
+    return MergeCuts(r);
+}
+
+static std::vector<size_t> KeptFrames(const std::vector<std::pair<size_t, size_t>>& cut, size_t n) {
+    std::vector<size_t> kept;
+    size_t c = 0;
+    for (size_t k = 0; k < n; k++) {
+        while (c < cut.size() && k >= cut[c].second) c++;
+        if (c >= cut.size() || k < cut[c].first) kept.push_back(k);
+    }
+    return kept;
+}
+
+bool Music_Cuts(const std::wstring& id, CutList& cuts, double& length) {
+    int i = Music_Find(id);
+    Mp3 now, orig;
+    std::vector<std::pair<size_t, size_t>> removed;
+    cuts.clear();
+    length = 0;
+    if (i < 0 || !LoadWithOriginal(g_songs[i].file, now, orig, removed)) return false;
+    for (auto& r : removed) cuts.push_back({r.first * orig.spf, r.second * orig.spf});
+    length = orig.fr.size() * orig.spf;
+    return true;
+}
+
+bool Music_SetCuts(const std::wstring& id, const CutList& cuts) {
+    int i = Music_Find(id);
+    Mp3 now, src;
+    std::vector<std::pair<size_t, size_t>> removed;
+    // passt das Original nicht zum Song, wird nichts angefasst
+    if (i < 0 || !LoadWithOriginal(g_songs[i].file, now, src, removed)) return false;
+    std::wstring file = g_songs[i].file, orig = OriginalPath(file);
+    std::vector<std::pair<size_t, size_t>> cut = CutFrames(cuts, src);
+    std::vector<size_t> kept = KeptFrames(cut, src.fr.size());
+    if (kept.size() < 10) return false;  // fast nichts übrig
+    if (cut.empty()) {                   // alle Schnitte weg: die Originaldatei zurück
+        if (SourceFile(file) != orig) return true;
+        if (!MoveFileExW(orig.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) return false;
+        WriteId3(g_songs[i]);  // aktuellen Titel/Cover behalten
+    } else {
+        if (!CopyFileW(file.c_str(), orig.c_str(), TRUE) && GetLastError() != ERROR_FILE_EXISTS) return false;
+        std::vector<BYTE> out(now.d.begin(), now.d.begin() + now.audio);  // ID3-Tag (Titel, Cover) bleibt
+        for (size_t k : kept) src.append(out, k);
+        AddInfoFrame(out, now.audio, kept.size());
+        if (!WriteAtomic(file, out.data(), out.size())) return false;
+    }
+    g_songs[i].duration = (int)(kept.size() * src.spf + 0.5);
     Music_Save();
     return true;
 }
@@ -1473,7 +1573,7 @@ void Player_SetEq(bool on, const int* db8) {
 }
 
 // Probehören eines Ausschnitts (from..to Sekunden)
-void Player_Preview(const std::wstring& id, double from, double to) {
+void Player_Preview(const std::wstring& id, double from, double to, bool full) {
     try {
         int i = Music_Find(id);
         if (i < 0) return;
@@ -1483,7 +1583,7 @@ void Player_Preview(const std::wstring& id, double from, double to) {
             g_player.RealTimePlayback(g_eqOn);
             g_player.Volume(g_volume * g_duck);
         }
-        auto src = wmc::MediaSource::CreateFromUri(winrt::Windows::Foundation::Uri(FileUri(g_songs[i].file)));
+        auto src = wmc::MediaSource::CreateFromUri(winrt::Windows::Foundation::Uri(FileUri(full ? SourceFile(g_songs[i].file) : g_songs[i].file)));
         winrt::Windows::Foundation::TimeSpan st((long long)(std::max(0.0, from) * 1e7));
         winrt::Windows::Foundation::TimeSpan len((long long)(std::max(0.5, to - from) * 1e7));
         wmp::MediaPlaybackItem item(src, st, len);
@@ -2586,27 +2686,20 @@ void Music_PlayPreview(const std::wstring& url) {
     }
 }
 
-bool Music_PreviewCut(const std::wstring& id, double from, double to, bool keepInside) {
+bool Music_PreviewCut(const std::wstring& id, const CutList& cuts, double seam, bool full) {
     int i = Music_Find(id);
-    std::vector<BYTE> d;
-    if (i < 0 || !IsMp3(g_songs[i].file) || !ReadAll(g_songs[i].file, d)) return false;
-    size_t audio;
-    std::vector<std::pair<size_t, size_t>> fr;
-    double spf = ParseMp3(d, audio, fr);
-    if (spf <= 0 || fr.empty()) return false;
+    Mp3 m;
+    if (i < 0 || !m.load(full ? SourceFile(g_songs[i].file) : g_songs[i].file)) return false;
     // dieselben Blockgrenzen wie beim echten Schnitt, damit es genau so klingt
-    size_t a = std::min(fr.size(), (size_t)std::max(0.0, from / spf + 0.5)), b = std::min(fr.size(), (size_t)std::max(0.0, to / spf + 0.5));
-    if (b <= a) return false;
-    size_t around = (size_t)(4.0 / spf);
-    std::vector<BYTE> out;
-    auto add = [&](size_t first, size_t last) {
-        for (size_t k = first; k < last; k++) out.insert(out.end(), d.begin() + fr[k].first, d.begin() + fr[k].first + fr[k].second);
-    };
-    if (keepInside) add(a, b);
-    else {
-        add(a > around ? a - around : 0, a);
-        add(b, std::min(fr.size(), b + around));
+    std::vector<size_t> kept = KeptFrames(CutFrames(cuts, m), m.fr.size());
+    size_t first = 0, last_ = kept.size();
+    if (seam >= 0) {
+        size_t at = std::lower_bound(kept.begin(), kept.end(), (size_t)(seam / m.spf + 0.5)) - kept.begin(), around = (size_t)(4.0 / m.spf);
+        first = at > around ? at - around : 0;
+        last_ = std::min(kept.size(), at + around);
     }
+    std::vector<BYTE> out;
+    for (size_t k = first; k < last_; k++) m.append(out, kept[k]);
     if (out.empty()) return false;
     Music_PlayPreview(L"");
     static std::wstring last;
