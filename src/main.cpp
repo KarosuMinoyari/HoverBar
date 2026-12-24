@@ -7573,9 +7573,7 @@ static void OpenCutWindow() {
     host.apply = [id, st, stop, changed](const CutList& cuts) {
         stop();
         CutList old = st->cuts;
-        bool ok = g.waveFull ? Music_SetCuts(id, cuts) : !cuts.empty();
-        if (!g.waveFull)  // Zeiten in der jetzigen Datei: von hinten schneiden, damit die vorderen gültig bleiben
-            for (size_t k = cuts.size(); ok && k-- > 0;) ok = Music_Trim(id, cuts[k].first, cuts[k].second, false);
+        bool ok = Music_SetCuts(id, g.waveFull ? cuts : CutsInOriginal(old, cuts));
         if (ok) st->before.push_back(old);
         changed();
         return ok;
@@ -10421,7 +10419,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (g.open && !g.closing && (g.view == View::Settings || g.view == View::Music)) Render();
         } else if (wp == MUSIC_WAVE) {
             auto* r = (WaveResult*)lp;
-            if (r->songId == g.editId && g.view == View::SongEdit && r->full == g.waveFull) {
+            if (r->songId == g.editId && r->full == g.waveFull) {
                 float mx = 0.01f;
                 for (float v : r->peaks) mx = std::max(mx, v);
                 g.wave = r->peaks;

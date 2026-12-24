@@ -47,22 +47,41 @@ inline std::vector<std::pair<T, T>> MergeCuts(std::vector<std::pair<T, T>> cut) 
 // same(i, j): Block i des Originals gleich Block j von jetzt. false = die Dateien gehören nicht zusammen.
 template <class Same>
 inline bool FindCuts(size_t no, size_t nc, Same same, std::vector<std::pair<size_t, size_t>>& removed) {
-    removed.clear();
-    size_t i = 0;
-    for (size_t j = 0; j < nc;) {
-        if (i < no && same(i, j)) { i++, j++; continue; }
-        size_t need = std::min<size_t>(8, nc - j), k = i + 1;  // nach einer Lücke müssen mehrere Blöcke am Stück passen
-        for (;; k++) {
-            if (k + need > no) return false;
-            size_t n = 0;
-            while (n < need && same(k + n, j + n)) n++;
-            if (n == need) break;
+    // nach einer Lücke müssen mehrere Blöcke am Stück passen; liegen zwei Schnitte enger zusammen, reicht im zweiten Anlauf einer
+    for (size_t run : {8, 1}) {
+        removed.clear();
+        size_t i = 0, j = 0;
+        while (j < nc) {
+            if (i < no && same(i, j)) { i++, j++; continue; }
+            size_t need = std::min(run, nc - j), k = i + 1, n = 0;
+            for (; k + need <= no; k++) {
+                for (n = 0; n < need && same(k + n, j + n);) n++;
+                if (n == need) break;
+            }
+            if (n < need) break;
+            removed.push_back({i, k});
+            i = k;
         }
-        removed.push_back({i, k});
-        i = k;
+        if (j < nc) continue;
+        if (i < no) removed.push_back({i, no});
+        return true;
     }
-    if (i < no) removed.push_back({i, no});
-    return true;
+    removed.clear();
+    return false;
+}
+
+// Bereiche in der geschnittenen Datei (now) auf Zeiten im Original umrechnen und mit den vorhandenen Schnitten (old) zusammenfassen
+inline std::vector<std::pair<double, double>> CutsInOriginal(const std::vector<std::pair<double, double>>& old, const std::vector<std::pair<double, double>>& now) {
+    auto at = [&](double t, bool end) {
+        for (auto& c : old) {
+            if (end ? c.first >= t : c.first > t) break;
+            t += c.second - c.first;
+        }
+        return t;
+    };
+    auto all = old;
+    for (auto& c : now) all.push_back({at(c.first, false), at(c.second, true)});
+    return MergeCuts(all);
 }
 
 // "Xing"-Block für den Anfang einer geschnittenen MP3: nennt die Blockzahl. Ohne ihn rechnet Windows die Länge aus

@@ -142,6 +142,7 @@ inline void Zoom(State& s, double factor, double around) {
 }
 // Stand der Datei neu übernehmen; Ausschnitt und Hörstelle bleiben
 inline void Reload(State& s) {
+    bool whole = s.v0 <= 0 && s.v1 >= s.len;  // alles sichtbar: auch bei neuer Länge alles zeigen
     s.cuts = s.host.cuts();
     s.cut = -1;
     s.history.clear();
@@ -149,7 +150,7 @@ inline void Reload(State& s) {
     s.len = s.host.length();
     s.a = 0;
     s.b = s.len;
-    if (s.v1 > s.len || s.v1 <= s.v0) s.v0 = 0, s.v1 = s.len;
+    if (whole || s.v1 > s.len || s.v1 <= s.v0) s.v0 = 0, s.v1 = s.len;
     s.cursor = std::min(s.cursor, s.len);
     ShowWindow(GetDlgItem(s.wnd, ID_CLEAR), s.full ? SW_SHOWNA : SW_HIDE);
     SetPending(s, 0);
@@ -549,7 +550,6 @@ inline void Open(HWND owner, const std::wstring& songId, const std::wstring& tit
     SetWindowLongPtrW(s->wnd, GWLP_USERDATA, (LONG_PTR)s);
     g_ed = s;
     Reload(*s);
-    s->v1 = s->len;
     SetTimer(s->wnd, 1, 60, nullptr);
 }
 
