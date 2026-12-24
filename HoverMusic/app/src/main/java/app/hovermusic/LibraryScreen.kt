@@ -90,6 +90,7 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
     var openPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var ytMode by rememberSaveable { mutableStateOf(false) }  // Suchfeld sucht auf YouTube statt in der Bibliothek
     val results by Downloader.results.collectAsState()
     val searching by Downloader.searching.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -110,22 +111,35 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
             IconButton(onClick = { vm.refresh() }) { Icon(HmIcons.Refresh, "Aktualisieren", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             IconButton(onClick = onSettings) { Icon(HmIcons.Gear, "Einstellungen", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        // Suche auf YouTube: Treffer antippen lädt den Song
+        // Suchfeld: normal sucht es nur in der Bibliothek; die Lupe daneben schaltet auf YouTube (Treffer antippen lädt den Song)
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
-        androidx.compose.material3.OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true,
-            placeholder = { Text("In der Bibliothek suchen, Enter: YouTube / Link einfügen") },
-            shape = RoundedCornerShape(26.dp),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
-                focus.clearFocus()
-                // wie am PC: ein eingefügter YouTube-Link lädt den Song gleich
-                if (Downloader.youtubeUrl(query) != null) { Downloader.download(context, query, toast = true); query = "" }
-                else Downloader.search(context, query)
-            }),
-            trailingIcon = { if (results != null || query.isNotEmpty()) TextButton(onClick = { Downloader.results.value = null; query = "" }) { Text("✕") } },
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-        )
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                placeholder = { Text(if (ytMode) "Auf YouTube suchen oder Link einfügen" else "In der Bibliothek suchen") },
+                shape = RoundedCornerShape(26.dp),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
+                    focus.clearFocus()
+                    // wie am PC: ein eingefügter YouTube-Link lädt den Song gleich
+                    if (Downloader.youtubeUrl(query) != null) { Downloader.download(context, query, toast = true); query = "" }
+                    else if (ytMode) Downloader.search(context, query)
+                }),
+                trailingIcon = { if (results != null || query.isNotEmpty()) TextButton(onClick = { Downloader.results.value = null; query = "" }) { Text("✕") } },
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = { ytMode = !ytMode; query = ""; Downloader.results.value = null },
+                modifier = Modifier.size(52.dp).clip(CircleShape)
+                    .background(if (ytMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Icon(
+                    HmIcons.Search, if (ytMode) "Zurück zur Suche in der Bibliothek" else "Auf YouTube suchen",
+                    tint = if (ytMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             fun toggle(t: Int) { tab = if (tab == t) 0 else t; openPlaylist = null }
             // blass dahinter: zuletzt hinzugefügter Favorit / neueste Playlist / zuletzt gehört
@@ -161,17 +175,10 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
             } else if (lib == null) {
                 if (!loading && error == null) Text("Keine Bibliothek geladen.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else when {
-                query.isNotBlank() && Downloader.youtubeUrl(query) == null -> {
-                    // Suche in der eigenen Bibliothek; Enter im Feld sucht stattdessen auf YouTube
+                !ytMode && query.isNotBlank() && Downloader.youtubeUrl(query) == null -> {
+                    // Suche in der eigenen Bibliothek (die Lupe neben dem Feld schaltet auf YouTube)
                     val found = remember(lib, query) { searchSongs(lib.songs, query) }
-                    Column(Modifier.fillMaxSize()) {
-                        TextButton(onClick = { focus.clearFocus(); Downloader.search(context, query) }, modifier = Modifier.padding(horizontal = 12.dp)) {
-                            Text("„${query.trim()}“ auf YouTube suchen ›")
-                        }
-                        Box(Modifier.weight(1f)) {
-                            SongList(vm, "${found.size} Treffer in der Bibliothek", found, currentId, favorites, emptyText = "Nichts in der Bibliothek gefunden.")
-                        }
-                    }
+                    SongList(vm, "${found.size} Treffer in der Bibliothek", found, currentId, favorites, emptyText = "Nichts in der Bibliothek gefunden.")
                 }
                 tab == 4 -> DeviceTab(vm, currentId, favorites)
                 tab == 2 && openPlaylist == null -> PlaylistList(vm, lib, onOpen = { openPlaylist = it })
