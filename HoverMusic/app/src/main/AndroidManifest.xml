@@ -156,6 +156,18 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
         </receiver>
+        <receiver android:name=".VinylWidget" android:exported="false" android:label="HoverMusic Schallplatte">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_vinyl" />
+        </receiver>
+        <receiver android:name=".BoxWidget" android:exported="false" android:label="HoverMusic Boxen">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_boxes" />
+        </receiver>
         <activity android:name=".WidgetConfigActivity" android:exported="true" android:theme="@style/Theme.HoverMusic">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />

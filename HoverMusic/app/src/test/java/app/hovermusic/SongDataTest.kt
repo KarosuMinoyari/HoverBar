@@ -13,12 +13,10 @@ class SongDataTest {
     }
 
     @Test
-    fun newerNameWinsAndPlaysAddUp() {
-        val pc = SongData("a", "PC-Titel", "A", 100, 10)
-        val phone = SongData("a", "Handy-Titel", "B", 200, 3)
-        assertEquals(SongData("a", "Handy-Titel", "B", 200, 13), SongData.merge(pc, phone))
-        assertEquals(SongData("a", "PC-Titel", "A", 100, 13), SongData.merge(pc, phone.copy(changed = 50)))
-        assertEquals(pc, SongData.merge(pc, null))
+    fun readsPcStateFromLibrary() {
+        val lib = """{"songs":[{"id":"a","file":"A/A.mp3","title":"T","artist":"K","plays":3,"phonePlays":4,"changed":1798147298123}]}"""
+        assertEquals(SongData("a", "T", "K", 1798147298123, 3), SongData.fromLibrary(lib)["a"])
+        assertEquals(4, LibraryLoader.parseCached(lib).songs[0].phonePlays)
     }
 
     @Test
@@ -27,10 +25,11 @@ class SongDataTest {
         val mine = SongData("a", "Neu", "A", 200, 0)
         val shown = SongData.withNames(listOf(song("Alt"), song("Alt").copy(id = "b"))) { if (it == "a") mine else null }
         assertEquals(listOf("Neu", "Alt"), shown.map { it.title })
-        assertEquals(false, SongData.settled(mine, song("Alt"), null))                        // PC kennt sie noch nicht
-        assertEquals(false, SongData.settled(mine, song("Alt"), mine.copy(title = "Alt", changed = 100)))
-        assertEquals(true, SongData.settled(mine, song("Neu"), null))                         // übernommen
-        assertEquals(true, SongData.settled(mine, song("PC"), mine.copy(title = "PC", changed = 300)))  // am PC neuer
+        val pc = mine.copy(title = "Alt", changed = 100)
+        assertEquals(false, SongData.settled(mine, pc, false))                             // PC kennt sie noch nicht
+        assertEquals(false, SongData.settled(mine, pc.copy(title = "Neu"), true))          // hat nur das Handy eingetragen
+        assertEquals(true, SongData.settled(mine, pc.copy(title = "Neu"), false))          // übernommen
+        assertEquals(true, SongData.settled(mine, pc.copy(title = "PC", changed = 300), false))  // am PC neuer
     }
 
     @Test

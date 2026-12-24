@@ -54,9 +54,14 @@ class Prefs(ctx: Context) {
     fun name(id: String): SongData? = sp.getString("name_$id", null)?.let { SongData.parse(it) }
     fun setName(id: String, d: SongData?) { sp.edit().putString("name_$id", d?.toJson()).apply() }
 
-    /** Was zuletzt in die HoverMusic.json des Songs geschrieben wurde ("Wiedergaben|Änderung"), null = noch nie von dieser Installation. */
+    /** Song schon mit den Wiedergaben aus einer früheren Installation abgeglichen? null = noch nicht. */
     fun written(id: String): String? = sp.getString("written_$id", null)
     fun setWritten(id: String, v: String) { sp.edit().putString("written_$id", v).apply() }
+
+    /** Zuletzt geschickter Stand (SongData.list), damit nur Neues in die Cloud geht. */
+    var sentPlays: String?
+        get() = sp.getString("sent_plays", null)
+        set(v) { sp.edit().putString("sent_plays", v).apply() }
 
     /** Beim ersten Mal die Favoriten vom PC übernehmen. */
     var favoritesSeeded: Boolean

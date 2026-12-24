@@ -32,11 +32,13 @@ Nie direkt aus Claude starten (MSIX-Virtualisierung, siehe Memory). Die Shell vo
 - Reine Logik (Parser, Schnitte, LRC) in `src/parse.h` + Test in `tests/parse_test.cpp`.
 
 ## Sync-Ordner (Musik-Sync)
-- Cloud-Ordner (bei mir `D:\MEGA\HoverBar-Musik`): je Song ein Ordner mit Datei, Cover und `.lrc`; oben `HoverBar-Bibliothek.json`.
-- Handy → PC über Dateien im Ordner: `HoverMusic-Aenderungen.txt`, `HoverMusic-Playlists.txt`, Uploads `"<Künstler> - <Titel> [yt <ID>].m4a"`.
+- Cloud-Ordner (bei mir `D:\MEGA\HoverBar-Musik`): je Song ein Ordner mit Datei, Cover und `.lrc`; oben `HoverBar-Bibliothek.json` (für HoverMusic bis 2.4.0) und derselbe Inhalt als `HoverBar-Bibliothek.<ms>.json`.
+- Handy → PC über Dateien im Ordner: `HoverMusic-Aenderungen.<ms>.txt`, `HoverMusic-Playlists.<ms>.txt`, `HoverMusic-Stand.<ms>.json`, Uploads `"<Künstler> - <Titel> [yt <ID>].m4a"`.
+- MEGA-App (Android): speichert Dateien nur nach Namen zwischen (gleicher Name = alter Inhalt, auch aus einem anderen Ordner), kann vorhandene nicht überschreiben oder löschen, und Lesen während des Hochladens löst einen zweiten Upload aus. Deshalb Austausch nur über neue Namen mit Zeitstempel (`Edits.send`, `FileStamp`); aufräumen darf nur der PC.
 - PC- und Handy-Format müssen zusammenpassen: Änderungen daran immer in beiden Apps und zusammen releasen.
 
 ## Offen
 - Schnitte am PC nur MP3-Block-genau (ca. 26 ms); am Handy spielt eine geschnittene Kopie (filesDir/cuts).
 - Discord (src/discord.cpp): nur lokale RPC der Desktop-App; Web-Calls sind dort nicht sichtbar. Mikro-Knöpfe und Avatare nicht systematisch geprüft.
-- Handy zeigte nach dem Umbau auf Song-Ordner fast keine Cover (PC-Dateien vollständig). Vermutung: Cloud-Ordner noch am Laden (EXTRA_LOADING, seit 30.11.2026 abgefragt), nicht am Handy bestätigt.
+- Handy zeigte nach dem Umbau auf Song-Ordner fast keine Cover (PC-Dateien vollständig). Laut Quelltext meldet die MEGA-App bekannte Ordner beim ersten Mal leer; `LibraryLoader.children` fragt seit 24.12.2026 nach. Nicht am Handy bestätigt.
+- `.lrc` und geschnittene MP3s behalten ihren Namen: über MEGA kann am Handy die alte Fassung bleiben, und eine vorhandene `.lrc` lässt sich vom Handy aus nicht überschreiben.

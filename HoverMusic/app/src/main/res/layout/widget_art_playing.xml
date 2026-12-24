@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Eigenes Layout nur, damit der Startbildschirm beim Start neu aufbaut und die Platte aus dem Stand losdreht -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <include layout="@layout/widget_art" />
+</FrameLayout>

@@ -48,12 +48,33 @@ import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import java.io.File
 
-/** Eine Zeile in HoverMusic-Aenderungen.txt; HoverBar am PC übernimmt sie und löscht die Datei. */
+/** Eine Zeile in HoverMusic-Aenderungen.<Zeit>.txt; HoverBar am PC übernimmt sie und löscht die Datei. */
 data class Edit(val id: String, val title: String, val artist: String, val cover: String, val cuts: String = "")
 
 object Edits {
-    const val FILE_NAME = "HoverMusic-Aenderungen.txt"
-    const val PLAYLIST_FILE = "HoverMusic-Playlists.txt"
+    // Dateien im Cloud-Ordner heißen "<Name>.<Zeit in ms>.<Endung>": Die MEGA-App lädt eine Datei gleichen Namens nie neu
+    // (auch nicht aus einem anderen Ordner) und kann vorhandene nicht überschreiben. Also immer eine neue; der PC räumt auf.
+    const val EDITS = "HoverMusic-Aenderungen"
+    const val PLAYLISTS = "HoverMusic-Playlists"
+    const val PLAYS = "HoverMusic-Stand"
+    const val LIBRARY = "HoverBar-Bibliothek"
+
+    /** Zeitstempel aus dem Dateinamen, 0 = passt nicht. */
+    fun stamp(name: String, base: String, ext: String): Long =
+        if (name.length == base.length + ext.length + 15 && name.startsWith("$base.") && name.endsWith(".$ext")) name.substring(base.length + 1, base.length + 14).toLongOrNull() ?: 0 else 0
+
+    /** Von dieser App geschriebene Dateien (Name -> Inhalt): solange sie hochladen, dürfen sie nicht geöffnet werden. */
+    val sent = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Neue Datei im Ordner [folderId] anlegen, neuer als [after]; liefert ihren Zeitstempel. */
+    fun send(ctx: Context, tree: Uri, folderId: String, base: String, ext: String, text: String, after: Long = 0): Long {
+        val time = maxOf(System.currentTimeMillis(), after + 1)
+        val name = "$base.$time.$ext"
+        // octet-stream: sonst hängen manche Anbieter eine zweite Endung an
+        write(ctx, create(ctx, tree, folderId, "application/octet-stream", name), text.toByteArray(Charsets.UTF_8))
+        sent[name] = text
+        return time
+    }
 
     /** Zeilen "Playlist<Tab>Song-ID" -> Songs je Playlist. */
     fun parsePlaylists(text: String): Map<String, List<String>> =
@@ -80,36 +101,6 @@ object Edits {
         write(ctx, target, text.toByteArray(Charsets.UTF_8))
     }
 
-    /** Datei im Ordner des Songs ([file] = Pfad aus der Bibliothek) lesen; null, wenn es sie nicht gibt. */
-    fun readInSongFolder(ctx: Context, tree: Uri, folderId: String, file: String, name: String): String? {
-        if ('/' !in file) return null
-        val dir = child(ctx, tree, folderId, file.substringBefore('/')) ?: return null
-        val u = child(ctx, tree, DocumentsContract.getDocumentId(dir), name) ?: return null
-        return ctx.contentResolver.openInputStream(u)?.use { it.readBytes().toString(Charsets.UTF_8) }
-    }
-
-    /** Datei im Ordner des Songs anlegen oder überschreiben. */
-    fun writeInSongFolder(ctx: Context, tree: Uri, folderId: String, file: String, name: String, text: String) {
-        require('/' in file) { "Song ohne eigenen Ordner" }
-        val dir = child(ctx, tree, folderId, file.substringBefore('/')) ?: error("Ordner fehlt")
-        val dirId = DocumentsContract.getDocumentId(dir)
-        val target = child(ctx, tree, dirId, name) ?: create(ctx, tree, dirId, "application/octet-stream", name)
-        write(ctx, target, text.toByteArray(Charsets.UTF_8))
-    }
-
-    /** Vorhandene Datei [name] im Ordner [folderId] frisch lesen und ändern; [change] liefert null, wenn nichts zu tun ist. */
-    fun updateInFolder(ctx: Context, tree: Uri, folderId: String, name: String, change: (String) -> String?) {
-        val u = child(ctx, tree, folderId, name) ?: return
-        val old = ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } ?: error("$name nicht lesbar")
-        val new = change(old.toString(Charsets.UTF_8)) ?: return
-        try {
-            write(ctx, u, new.toByteArray(Charsets.UTF_8))
-        } catch (e: Exception) {
-            runCatching { write(ctx, u, old) }  // keine halbe Datei liegen lassen
-            throw e
-        }
-    }
-
     /** Datei [source] unter [name] in den Ordner [folderId] kopieren (nichts überschreiben: gibt es sie schon, bleibt sie). */
     fun copyIntoFolder(ctx: Context, tree: Uri, folderId: String, name: String, source: Uri) {
         if (child(ctx, tree, folderId, name) != null) return
@@ -131,40 +122,27 @@ object Edits {
     }
 
     fun addToPlaylist(ctx: Context, tree: Uri, folderId: String, playlist: String, ids: List<String>) {
-        val old = child(ctx, tree, folderId, PLAYLIST_FILE)
-        val text = old?.let { u -> ctx.contentResolver.openInputStream(u)?.use { it.readBytes().toString(Charsets.UTF_8) } } ?: ""
-        val target = old ?: create(ctx, tree, folderId, "application/octet-stream", PLAYLIST_FILE)
-        write(ctx, target, (text + ids.joinToString("") { "$playlist\t$it\n" }).toByteArray(Charsets.UTF_8))
+        send(ctx, tree, folderId, PLAYLISTS, "txt", ids.joinToString("") { "$playlist\t$it\n" })
     }
 
     const val DELETE = "DELETE"  // steht in der Cover-Spalte: der PC soll den Song löschen
 
-    fun parse(text: String): Map<String, Edit> =
+    /** Je Song gilt die letzte Zeile; ein früheres Cover bleibt, wenn kein neues kommt (wie LatestEdits in src/parse.h). */
+    fun parse(text: String): Map<String, Edit> {
+        val out = LinkedHashMap<String, Edit>()
         text.lineSequence().map { it.trimEnd('\r').split('\t') }.filter { it.size >= 4 }
-            .associate { it[0] to Edit(it[0], it[1], it[2], it[3], it.getOrNull(4) ?: "") }
+            .forEach { out[it[0]] = Edit(it[0], it[1], it[2], it[3].ifEmpty { out[it[0]]?.cover ?: "" }, it.getOrNull(4) ?: "") }
+        return out
+    }
 
     /** Keine Tabs und Zeilenumbrüche, wie es die Datei und der PC brauchen. */
     fun clean(s: String) = s.replace(Regex("[\\t\\r\\n]"), " ").trim()
 
-    /** Neue Änderung dazunehmen; ein früheres Cover desselben Songs bleibt, wenn kein neues kommt. */
-    fun merge(text: String, e: Edit, keepCuts: Boolean = false): String {
-        val all = parse(text).toMutableMap()
-        val old = all[e.id]
-        val cuts = if (keepCuts) old?.cuts ?: "" else e.cuts
-        all[e.id] = Edit(e.id, clean(e.title), clean(e.artist), e.cover.ifEmpty { old?.cover ?: "" }, cuts)
-        return all.values.joinToString("") { "${it.id}\t${it.title}\t${it.artist}\t${it.cover}\t${it.cuts}\n" }
-    }
+    fun line(e: Edit): String = "${e.id}\t${clean(e.title)}\t${clean(e.artist)}\t${e.cover}\t${e.cuts}\n"
 
-    private fun child(ctx: Context, tree: Uri, parent: String, name: String): Uri? {
-        val cr = ctx.contentResolver
-        cr.query(
-            DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent),
-            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null,
-        )?.use { c ->
-            while (c.moveToNext()) if (c.getString(1) == name) return DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
-        }
-        return null
-    }
+    internal fun child(ctx: Context, tree: Uri, parent: String, name: String): Uri? =
+        LibraryLoader.children(ctx.contentResolver, tree, parent).firstOrNull { it.name == name }
+            ?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.docId) }
 
     private fun create(ctx: Context, tree: Uri, parent: String, mime: String, name: String): Uri =
         DocumentsContract.createDocument(ctx.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, parent), mime, name)
@@ -174,8 +152,8 @@ object Edits {
         ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: error("Nicht beschreibbar")
     }
 
-    /** Änderung eines PC-Songs in den Cloud-Ordner schreiben. [folderId] = Ordner mit der Bibliotheksdatei. [cuts] null = Schnitt unverändert. */
-    fun saveToCloud(ctx: Context, tree: Uri, folderId: String, id: String, title: String, artist: String, newCover: Uri?, cuts: String?) {
+    /** Änderung eines PC-Songs in den Cloud-Ordner schreiben. [folderId] = Ordner mit der Bibliotheksdatei. */
+    fun saveToCloud(ctx: Context, tree: Uri, folderId: String, id: String, title: String, artist: String, newCover: Uri?, cuts: String) {
         var cover = ""
         if (newCover != null) {
             val bytes = ctx.contentResolver.openInputStream(newCover)?.use { it.readBytes() } ?: error("Bild nicht lesbar")
@@ -184,20 +162,12 @@ object Edits {
             write(ctx, create(ctx, tree, DocumentsContract.getDocumentId(dir), "image/jpeg", name), bytes)
             cover = "Cover/$name"
         }
-        val old = child(ctx, tree, folderId, FILE_NAME)
-        val text = old?.let { u -> ctx.contentResolver.openInputStream(u)?.use { it.readBytes().toString(Charsets.UTF_8) } } ?: ""
-        // octet-stream: sonst hängen manche Anbieter eine zweite Endung an
-        val target = old ?: create(ctx, tree, folderId, "application/octet-stream", FILE_NAME)
-        val edit = Edit(id, title, artist, cover, cuts ?: "")
-        write(ctx, target, merge(text, edit, keepCuts = cuts == null).toByteArray(Charsets.UTF_8))
+        send(ctx, tree, folderId, EDITS, "txt", line(Edit(id, title, artist, cover, cuts)))
     }
 
     /** PC-Song zum Löschen vormerken; HoverBar entfernt Datei und Eintrag. */
     fun deleteInCloud(ctx: Context, tree: Uri, folderId: String, id: String, title: String, artist: String) {
-        val old = child(ctx, tree, folderId, FILE_NAME)
-        val text = old?.let { u -> ctx.contentResolver.openInputStream(u)?.use { it.readBytes().toString(Charsets.UTF_8) } } ?: ""
-        val target = old ?: create(ctx, tree, folderId, "application/octet-stream", FILE_NAME)
-        write(ctx, target, merge(text, Edit(id, title, artist, DELETE)).toByteArray(Charsets.UTF_8))
+        send(ctx, tree, folderId, EDITS, "txt", line(Edit(id, title, artist, DELETE)))
     }
 
     /** Handy-Download entfernen: Dateien in der App und, falls schon hochgeladen und noch nicht eingelesen, die Kopie in der Cloud. */
@@ -226,7 +196,7 @@ object Edits {
             val o = runCatching { JSONObject(info.readText()) }.getOrNull() ?: continue
             if (!o.optBoolean("hm_edited")) continue
             val onPc = cloud.songs.firstOrNull { Upload.marker(s.id) in it.file } ?: continue
-            saveToCloud(ctx, tree, folderId, onPc.id, s.title, s.artist, if (o.optBoolean("hm_cover")) s.coverUri else null, s.cuts.ifEmpty { null })
+            saveToCloud(ctx, tree, folderId, onPc.id, s.title, s.artist, if (o.optBoolean("hm_cover")) s.coverUri else null, s.cuts.ifEmpty { onPc.cuts })
             o.remove("hm_edited")
             o.remove("hm_cover")
             info.writeText(o.toString())
