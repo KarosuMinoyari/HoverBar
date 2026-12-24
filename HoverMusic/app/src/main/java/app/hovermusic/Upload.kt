@@ -49,13 +49,8 @@ object Upload {
         val file = fileName(s)
         s.coverUri?.path?.let { path ->  // Cover zuerst, damit es beim Einlesen schon da ist
             val cover = File(path)
-            var dir: String? = null
-            cr.query(
-                DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderId),
-                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null,
-            )?.use { c -> while (c.moveToNext()) if (c.getString(1) == "Cover") dir = c.getString(0) }
-            val coverDir = dir ?: DocumentsContract.getDocumentId(
-                DocumentsContract.createDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, folderId), DocumentsContract.Document.MIME_TYPE_DIR, "Cover")
+            val coverDir = DocumentsContract.getDocumentId(
+                Edits.child(ctx, tree, folderId, "Cover") ?: DocumentsContract.createDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, folderId), DocumentsContract.Document.MIME_TYPE_DIR, "Cover")
                     ?: error("Konnte Cover nicht anlegen"),
             )
             write(coverDir, file.removeSuffix(".m4a") + "." + cover.extension, cover)

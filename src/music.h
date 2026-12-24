@@ -28,8 +28,8 @@ void Music_SetFavorites(const std::vector<std::wstring>& ids);
 bool Music_ExportLibrary();                                // schreibt HoverBar-Bibliothek.json in den Song-Ordner und kopiert fehlende Cover in dessen Unterordner Cover
 unsigned long long Music_FolderState(bool& busy);          // Prüfwert der Dateien im Song-Ordner; busy = das Cloud-Programm lädt noch
 int Music_ImportFolder();                                  // neue .mp3/.m4a im Song-Ordner aufnehmen (z. B. vom Handy); Anzahl
-bool Music_ImportEdits();                                  // Änderungen vom Handy (HoverMusic-Aenderungen.txt) übernehmen; true, wenn etwas geändert wurde
-                                                           // liest auch die HoverMusic.json in den Song-Ordnern (Wiedergaben, Titel, Künstler)
+bool Music_ImportEdits();                                  // Änderungen vom Handy (HoverMusic-Aenderungen.<Zeit>.txt) übernehmen; true, wenn etwas geändert wurde
+                                                           // liest auch HoverMusic-Stand.<Zeit>.json und die HoverMusic.json in den Song-Ordnern (Wiedergaben, Titel, Künstler)
 std::wstring Music_SyncInfo();                             // "27 Songs · Bibliothek 12:30"
 void Music_SyncSetup(HWND notify, const std::wstring& dir);  // Songs im Hintergrund in den Ordner verschieben (Ergebnis als MUSIC_SYNC)
 SyncStatus Music_SyncStatus();

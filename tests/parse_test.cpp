@@ -45,6 +45,10 @@ int main() {
     CHECK(OriginalPath(L"C:\\M\\a.b\\x.mp3") == L"C:\\M\\a.b\\x (Original).mp3");
     CHECK(InOwnFolder(L"D:\\M\\Creo - Crazy\\Creo - Crazy.mp3") && !InOwnFolder(L"D:\\M\\Creo - Crazy.mp3"));
     CHECK(InOwnFolder(L"D:\\M\\" + std::wstring(60, L'x') + L"\\" + std::wstring(90, L'x') + L".m4a"));
+    CHECK(FileStamp(L"HoverMusic-Stand.1798147298123.json", L"HoverMusic-Stand", L"json") == 1798147298123LL);
+    CHECK(!FileStamp(L"HoverMusic-Stand.json", L"HoverMusic-Stand", L"json") && !FileStamp(L"HoverMusic-Stand.179814729812x.json", L"HoverMusic-Stand", L"json"));
+    CHECK(!FileStamp(L"HoverMusic-Stand.1798147298123.json.tmp", L"HoverMusic-Stand", L"json"));
+    CHECK(LatestEdits("a\tAlt\tX\tCover/1.jpg\t1-2\r\nkaputt\nb\tB\t\t\na\tNeu\tY\t\t5-9\n") == "a\tNeu\tY\tCover/1.jpg\t5-9\nb\tB\t\t\n");
     puts("ok");
     return 0;
 }

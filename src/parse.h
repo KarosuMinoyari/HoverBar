@@ -30,6 +30,45 @@ inline std::vector<std::pair<int, int>> ParseCuts(const std::wstring& s) {
     return merged;
 }
 
+// Austauschdateien im Sync-Ordner heißen "<Name>.<Zeit in ms, 13 Ziffern>.<Endung>": Die MEGA-App am Handy lädt eine Datei gleichen
+// Namens nie neu und kann vorhandene nicht überschreiben. Liefert die Zeit oder 0, wenn der Name nicht passt.
+inline long long FileStamp(const std::wstring& name, const std::wstring& base, const std::wstring& ext) {
+    if (name.size() != base.size() + ext.size() + 15 || name.compare(0, base.size() + 1, base + L".") || name.compare(base.size() + 14, std::wstring::npos, L"." + ext)) return 0;
+    long long t = 0;
+    for (size_t i = base.size() + 1; i < base.size() + 14; i++) {
+        if (name[i] < L'0' || name[i] > L'9') return 0;
+        t = t * 10 + (name[i] - L'0');
+    }
+    return t;
+}
+
+// Änderungen vom Handy (Zeilen "ID <Tab> Titel <Tab> Künstler <Tab> Cover [<Tab> Schnitte]"): je Song gilt die letzte Zeile,
+// ein früheres Cover bleibt, wenn kein neues kommt (HoverMusic: Edits.parse)
+inline std::string LatestEdits(const std::string& text) {
+    struct Row { std::string id, names, cover, rest; };
+    std::vector<Row> rows;
+    for (size_t a = 0; a < text.size();) {
+        size_t b = text.find('\n', a);
+        if (b == std::string::npos) b = text.size();
+        std::string line = text.substr(a, b - a);
+        a = b + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t t1 = line.find('\t'), t2 = t1 == std::string::npos ? t1 : line.find('\t', t1 + 1), t3 = t2 == std::string::npos ? t2 : line.find('\t', t2 + 1);
+        if (t3 == std::string::npos) continue;
+        size_t t4 = std::min(line.find('\t', t3 + 1), line.size());
+        Row r{line.substr(0, t1), line.substr(t1, t3 + 1 - t1), line.substr(t3 + 1, t4 - t3 - 1), line.substr(t4)};
+        auto it = std::find_if(rows.begin(), rows.end(), [&](const Row& x) { return x.id == r.id; });
+        if (it == rows.end()) rows.push_back(r);
+        else {
+            if (r.cover.empty()) r.cover = it->cover;
+            *it = r;
+        }
+    }
+    std::string out;
+    for (auto& r : rows) out += r.id + r.names + r.cover + r.rest + "\n";
+    return out;
+}
+
 // Zeile eines Songtexts mit neuem Zeitstempel [mm:ss.hh] versehen; vorhandene Zeitstempel davor fallen weg
 inline std::wstring StampLine(std::wstring line, double seconds) {
     while (!line.empty() && line[0] == L'[') {

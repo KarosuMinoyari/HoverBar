@@ -2033,6 +2033,33 @@ static std::string JsonEsc(const std::wstring& w) {
     return o;
 }
 static std::wstring BaseNameOf(const std::wstring& p) { return p.substr(p.find_last_of(L'\\') + 1); }
+// Austauschdateien "<base>.<Zeit>.<ext>" im Sync-Ordner, älteste zuerst (siehe FileStamp)
+static std::vector<std::wstring> StampedFiles(const std::wstring& base, const std::wstring& ext) {
+    std::vector<std::wstring> out;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((Music_Folder() + L"\\" + base + L".*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && FileStamp(fd.cFileName, base, ext)) out.push_back(Music_Folder() + L"\\" + fd.cFileName);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+// Zeilen vom Handy aus <base>.txt (HoverMusic bis 2.4.0) und <base>.<Zeit>.txt; files = gelesene Dateien
+static std::string ReadPhoneLines(const std::wstring& base, std::vector<std::wstring>& files) {
+    std::vector<std::wstring> all = StampedFiles(base, L"txt");
+    all.insert(all.begin(), Music_Folder() + L"\\" + base + L".txt");
+    std::string text;
+    for (auto& f : all) {
+        std::vector<BYTE> d;
+        if (!ReadAll(f, d) || d.empty() || d.size() > 1024 * 1024) continue;
+        text.append(d.begin(), d.end());
+        if (text.back() != '\n') text += '\n';
+        files.push_back(f);
+    }
+    return text;
+}
 // liegt die Datei direkt im Ordner?
 static bool DirectlyIn(const std::wstring& file, const std::wstring& dir) {
     return file.size() > dir.size() + 1 && _wcsnicmp(file.c_str(), dir.c_str(), dir.size()) == 0 && file[dir.size()] == L'\\' &&
@@ -2110,8 +2137,9 @@ static long long NowMs() {
 }
 static std::wstring SongDataPath(const Song& s, const wchar_t* name) { return s.file.substr(0, s.file.find_last_of(L'\\')) + L"\\" + name; }
 
-// HoverBar.json des Songs schreiben, wenn sich etwas geändert hat (sonst lädt das Cloud-Programm jedes Mal hoch)
-static void WritePcSongData(const Song& s) {
+// HoverBar.json des Songs schreiben, wenn sich etwas geändert hat (sonst lädt das Cloud-Programm jedes Mal hoch);
+// liefert den Zeitpunkt der letzten Namensänderung
+static long long WritePcSongData(const Song& s) {
     std::wstring path = SongDataPath(s, L"HoverBar.json");
     SongDataFile old = ReadSongData(path);
     long long changed = old.ok ? old.changed : 0;
@@ -2119,8 +2147,27 @@ static void WritePcSongData(const Song& s) {
     std::string out = "{\n \"v\": 1,\n \"id\": \"" + JsonEsc(s.id) + "\",\n \"title\": \"" + JsonEsc(s.title) + "\",\n \"artist\": \"" +
                       JsonEsc(s.artist) + "\",\n \"changed\": " + std::to_string(changed) + ",\n \"plays\": " + std::to_string(s.plays) + "\n}\n";
     std::vector<BYTE> now;
-    if (ReadAll(path, now) && std::string(now.begin(), now.end()) == out) return;
+    if (ReadAll(path, now) && std::string(now.begin(), now.end()) == out) return changed;
     WriteAtomic(path, out);
+    return changed;
+}
+
+// HoverMusic-Stand.<Zeit>.json ({"data":[{"id":…,"title":…,"artist":…,"changed":…,"plays":…}]}): das Handy schickt alle Songs in einer
+// Datei; der neueste Stand kommt als HoverMusic.json in die Song-Ordner
+static void ImportPhonePlays() {
+    std::vector<std::wstring> files = StampedFiles(L"HoverMusic-Stand", L"json");
+    std::vector<BYTE> raw;
+    if (files.empty() || !ReadAll(files.back(), raw) || raw.size() > 8 * 1024 * 1024) return;
+    std::wstring dir = Music_Folder();
+    for (auto& o : JsonObjects(std::string(raw.begin(), raw.end()))) {
+        int i = Music_Find(JsonField(o, "id"));
+        if (i < 0 || !InSongFolder(g_songs[i].file, dir)) continue;
+        std::wstring path = SongDataPath(g_songs[i], L"HoverMusic.json");
+        std::vector<BYTE> now;
+        if (ReadAll(path, now) && std::string(now.begin(), now.end()) == o) continue;
+        if (!WriteAtomic(path, o)) return;  // beim nächsten Mal noch einmal
+    }
+    for (auto& f : files) DeleteFileW(f.c_str());
 }
 
 // HoverMusic.json in den Song-Ordnern lesen: Wiedergaben am Handy merken, neuere Namen vom Handy übernehmen
@@ -2178,10 +2225,12 @@ bool Music_ExportLibrary() {
             if (GetFileAttributesW(lf.c_str()) != INVALID_FILE_ATTRIBUTES)
                 lyrics = (own ? rel : DirectlyIn(lf, dir) ? std::wstring() : std::wstring(L"Songtexte/")) + BaseNameOf(lf);
         }
-        if (own) WritePcSongData(s);
+        long long named = own ? WritePcSongData(s) : 0;
+        SongDataFile ph = own ? ReadSongData(SongDataPath(s, L"HoverMusic.json")) : SongDataFile();
+        int phonePlays = ph.ok && ph.id == s.id ? ph.plays : 0;
         if (!songs.empty()) songs += ",\n";
         songs += "    {\"id\":\"" + JsonEsc(s.id) + "\",\"file\":\"" + JsonEsc(rel + BaseNameOf(s.file)) + "\",\"title\":\"" + JsonEsc(s.title) +
-                 "\",\"artist\":\"" + JsonEsc(s.artist) + "\",\"duration\":" + std::to_string(s.duration) + ",\"plays\":" + std::to_string(s.plays) + ",\"cover\":\"" + JsonEsc(cover) +
+                 "\",\"artist\":\"" + JsonEsc(s.artist) + "\",\"duration\":" + std::to_string(s.duration) + ",\"plays\":" + std::to_string(s.plays) + ",\"phonePlays\":" + std::to_string(phonePlays) + ",\"changed\":" + std::to_string(named) + ",\"cover\":\"" + JsonEsc(cover) +
                  "\",\"lyrics\":\"" + JsonEsc(lyrics) + "\",\"url\":\"" + JsonEsc(s.url) + "\"}";
         listed.push_back(s.id);
     }
@@ -2204,12 +2253,19 @@ bool Music_ExportLibrary() {
     wchar_t hm[16];
     swprintf(hm, 16, L"%02d:%02d", st.wHour, st.wMinute);
     // nur schreiben, wenn die Datei etwas anderes enthält (sonst lädt das Cloud-Programm jedes Mal hoch); auch HoverMusic trägt dort Namen ein
-    std::vector<BYTE> disk;
-    if (!ReadAll(file, disk) || std::string(disk.begin(), disk.end()).find(body) == std::string::npos) {
+    auto current = [&](const std::wstring& f) {
+        std::vector<BYTE> disk;
+        return ReadAll(f, disk) && std::string(disk.begin(), disk.end()).find(body) != std::string::npos;
+    };
+    std::vector<std::wstring> old = StampedFiles(L"HoverBar-Bibliothek", L"json");
+    if (old.empty() || !current(old.back()) || !current(file)) {
         char ts[40];
         sprintf_s(ts, "%04d-%02d-%02dT%02d:%02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         std::string out = std::string("{\n  \"format\": \"HoverBar-Bibliothek\",\n  \"version\": 1,\n  \"updated\": \"") + ts + "\",\n" + body + "}\n";
-        if (!WriteAtomic(file, out)) return false;
+        // HoverMusic liest die neueste Datei mit Zeitstempel (siehe FileStamp), ältere Versionen die ohne
+        long long stamp = std::max(NowMs(), old.empty() ? 0 : FileStamp(BaseNameOf(old.back()), L"HoverBar-Bibliothek", L"json") + 1);
+        if (!WriteAtomic(file, out) || !WriteAtomic(dir + L"\\HoverBar-Bibliothek." + std::to_wstring(stamp) + L".json", out)) return false;
+        for (auto& f : old) DeleteFileW(f.c_str());
         g_syncInfo = std::to_wstring(listed.size()) + (listed.size() == 1 ? L" Song" : L" Songs") + L" · Bibliothek " + hm;
     } else if (g_syncInfo.empty()) {
         g_syncInfo = std::to_wstring(listed.size()) + L" Songs · Bibliothek aktuell";
@@ -2353,12 +2409,10 @@ unsigned long long Music_FolderState(bool& busy) {
     return state;
 }
 
-// HoverMusic-Playlists.txt, Zeilen "Playlist <Tab> Song-ID": am Handy zu einer Playlist hinzugefügt
+// HoverMusic-Playlists.<Zeit>.txt, Zeilen "Playlist <Tab> Song-ID": am Handy zu einer Playlist hinzugefügt
 static bool ImportPhonePlaylists() {
-    std::wstring file = Music_Folder() + L"\\HoverMusic-Playlists.txt";
-    std::vector<BYTE> raw;
-    if (!ReadAll(file, raw) || raw.empty() || raw.size() > 1024 * 1024) return false;
-    std::wstring text = FromUtf8(std::string(raw.begin(), raw.end()));
+    std::vector<std::wstring> files;
+    std::wstring text = FromUtf8(ReadPhoneLines(L"HoverMusic-Playlists", files));
     bool changed = false;
     for (size_t a = 0; a < text.size();) {
         size_t b = text.find(L'\n', a);
@@ -2372,7 +2426,7 @@ static bool ImportPhonePlaylists() {
         changed = true;
     }
     if (changed) Music_Save();
-    DeleteFileW(file.c_str());
+    for (auto& f : files) DeleteFileW(f.c_str());
     return changed;
 }
 
@@ -2381,17 +2435,14 @@ static std::wstring CutsDoneFile() { return DataDir() + L"\\schnitte.txt"; }
 // Zeilen: Song-ID <Tab> Titel <Tab> Künstler <Tab> Cover ("Cover/Name" oder leer) [<Tab> Schnitte, siehe unten]. Die Datei kommt aus der Cloud, also prüfen.
 bool Music_ImportEdits() {
     if (!g_syncExport) return false;
+    ImportPhonePlays();
     bool songData = ImportPhoneSongData();
     if (songData) Music_Save();
     bool playlists = ImportPhonePlaylists() || songData;
-    std::wstring dir = Music_Folder(), file = dir + L"\\HoverMusic-Aenderungen.txt";
-    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return playlists;
-    DWORD sz = GetFileSize(h, nullptr), got = 0;
-    std::string data(sz < 1024 * 1024 ? sz : 0, '\0');
-    bool read = !data.empty() && ReadFile(h, &data[0], sz, &got, nullptr) && got == sz;
-    CloseHandle(h);
-    if (!read) return playlists;
+    std::wstring dir = Music_Folder();
+    std::vector<std::wstring> files;
+    std::string data = LatestEdits(ReadPhoneLines(L"HoverMusic-Aenderungen", files));
+    if (files.empty()) return playlists;
     bool changed = playlists, cutsChanged = false;
     std::string waiting;  // Zeilen, die noch nicht gehen (Cover noch nicht heruntergeladen, Schnitt fehlgeschlagen)
     std::vector<BYTE> doneRaw;  // schon ausgeführte Schnitte, Zeilen "Song-ID <Tab> Schnitte"
@@ -2440,8 +2491,11 @@ bool Music_ImportEdits() {
         }
     }
     if (cutsChanged) WriteAtomic(CutsDoneFile(), ToUtf8(doneCuts));
-    if (waiting.empty()) DeleteFileW(file.c_str());
-    else WriteAtomic(file, waiting);
+    if (waiting == data && files.size() == 1) return changed;  // alles wartet noch
+    // knapp neuer als die gelesenen, damit spätere Änderungen vom Handy weiter vorgehen
+    long long stamp = std::max(FileStamp(BaseNameOf(files.back()), L"HoverMusic-Aenderungen", L"txt"), 1000000000000LL) + 1;
+    if (!waiting.empty() && !WriteAtomic(dir + L"\\HoverMusic-Aenderungen." + std::to_wstring(stamp) + L".txt", waiting)) return changed;
+    for (auto& f : files) DeleteFileW(f.c_str());
     return changed;
 }
 

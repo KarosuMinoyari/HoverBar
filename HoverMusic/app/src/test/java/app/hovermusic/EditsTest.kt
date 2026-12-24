@@ -9,14 +9,16 @@ class EditsTest {
     }
 
     @Test fun zusammenfuehren() {
-        var t = Edits.merge("", Edit("a", "Alt", "X", "Cover/1.jpg"))
-        t = Edits.merge(t, Edit("b", "Zwei\tmit Tab", "", ""))
-        t = Edits.merge(t, Edit("a", "Neu", "Y", ""))
-        assertEquals("a\tNeu\tY\tCover/1.jpg\t\nb\tZwei mit Tab\t\t\t\n", t)
-        t = Edits.merge(t, Edit("a", "Neu", "Y", "", "1000-5000"))
-        t = Edits.merge(t, Edit("a", "Neu", "Y", ""), keepCuts = true)
-        assertEquals("1000-5000", Edits.parse(t)["a"]?.cuts)
-        assertEquals("Neu", Edits.parse(t)["a"]?.title)
+        val t = Edits.line(Edit("a", "Alt", "X", "Cover/1.jpg", "1-2")) + Edits.line(Edit("b", "Zwei\tmit Tab", "", "")) +
+            Edits.line(Edit("a", "Neu", "Y", "", "1000-5000"))
+        assertEquals("b\tZwei mit Tab\t\t\t", t.lines()[1])
+        assertEquals(listOf(Edit("a", "Neu", "Y", "Cover/1.jpg", "1000-5000"), Edit("b", "Zwei mit Tab", "", "")), Edits.parse(t).values.toList())
+    }
+
+    @Test fun zeitstempelImNamen() {
+        assertEquals(1798147298123L, Edits.stamp("HoverMusic-Stand.1798147298123.json", Edits.PLAYS, "json"))
+        for (n in listOf("HoverMusic-Stand.json", "HoverMusic-Stand.179814729812x.json", "HoverMusic-Stand.1798147298123.json.tmp", "X.1798147298123.json"))
+            assertEquals(0L, Edits.stamp(n, Edits.PLAYS, "json"))
     }
 
     @Test fun addedPlaylistsAreCreated() {

@@ -36,6 +36,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     val look = mutableStateOf(Look.load(app))
     val showNow = MutableStateFlow(false)
     private var folderId: String? = null
+    private var libraryStamp = 0L  // Zeitstempel von prefs.jsonCache, 0 = unbekannt oder HoverBar ohne Zeitstempel
     private var cloud: Library? = null  // nur die Songs vom PC; library = cloud + Downloads auf dem Handy
     val sortMode = MutableStateFlow(prefs.sortMode)
     val playsTick = MutableStateFlow(0)
@@ -118,6 +119,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 val loaded = withContext(Dispatchers.IO) { LibraryLoader.load(getApplication(), Uri.parse(tree)) }
                 prefs.jsonCache = loaded.rawJson
                 folderId = loaded.folderId
+                libraryStamp = loaded.stamp
                 cloud = loaded.library
                 publish()
                 uploadDownloads(Uri.parse(tree), loaded)
@@ -164,25 +166,19 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private fun rename(id: String, title: String, artist: String) =
         prefs.setName(id, SongData(id, Edits.clean(title), Edits.clean(artist), System.currentTimeMillis(), 0))
 
-    /**
-     * Wiedergaben und Namensänderungen vom Handy in die HoverMusic.json des jeweiligen Song-Ordners legen (nur was sich
-     * geändert hat). HoverBar am PC liest sie und zählt die Wiedergaben dazu.
-     */
+    /** Namen und Wiedergaben vom Handy in die Cloud legen (nur was sich geändert hat); HoverBar am PC übernimmt sie. */
     private suspend fun writeSongData(tree: Uri, loaded: LibraryLoader.Loaded) {
         val ctx = getApplication<Application>()
         try {
             withContext(Dispatchers.IO) {
                 // Namen, die das Handy selbst in die Bibliotheksdatei geschrieben hat, hat der PC noch nicht übernommen
                 val own = SongData.renamedInLibrary(loaded.rawJson)
-                val listed = LibraryLoader.parseCached(loaded.rawJson).byId - own
-                for (s in loaded.library.songs) {
-                    prefs.name(s.id)?.let { mine ->
-                        val pc = Edits.readInSongFolder(ctx, tree, loaded.folderId, s.file, SongData.PC_FILE)?.let { SongData.parse(it) }
-                        if (SongData.settled(mine, listed[s.id], pc)) prefs.setName(s.id, null)
-                    }
+                for ((id, pc) in SongData.fromLibrary(loaded.rawJson)) {
+                    if (prefs.name(id)?.let { SongData.settled(it, pc, id in own) } == true) prefs.setName(id, null)
                 }
+                if (loaded.stamp == 0L) return@withContext  // ein älteres HoverBar würde diese Dateien nie abholen
                 pushNames(ctx, tree, loaded.folderId)
-                for (s in loaded.library.songs) writePhoneFile(ctx, tree, loaded.folderId, s)
+                pushPlays(ctx, tree, loaded)
             }
         } catch (e: Exception) {
             error.value = "Namen und Wiedergaben nicht in die Cloud gelegt (${e.message}). Wähle den Musikordner in den Einstellungen neu, damit die App schreiben darf."
@@ -191,29 +187,29 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private val nameLock = Mutex()
 
-    /** Noch offene Namen vom Handy auch in die Bibliotheksdatei schreiben, damit die Cloud überall denselben Stand zeigt. */
+    /** Noch offene Namen vom Handy als neue Bibliotheksdatei ablegen, damit die Cloud überall denselben Stand zeigt. */
     private suspend fun pushNames(ctx: Application, tree: Uri, folderId: String) = nameLock.withLock {
-        Edits.updateInFolder(ctx, tree, folderId, LibraryLoader.FILE_NAME) { SongData.renameInLibrary(it, prefs::name) }
+        if (libraryStamp == 0L) return@withLock  // ein älteres HoverBar würde die neue Datei nie ablösen
+        val text = prefs.jsonCache?.let { SongData.renameInLibrary(it, prefs::name) } ?: return@withLock
+        libraryStamp = Edits.send(ctx, tree, folderId, Edits.LIBRARY, "json", text, after = libraryStamp)
+        prefs.jsonCache = text
     }
 
-    /** HoverMusic.json eines Songs schreiben, wenn sich Name oder Wiedergaben geändert haben. */
-    private suspend fun writePhoneFile(ctx: Application, tree: Uri, folderId: String, s: Song): Unit = nameLock.withLock {
-        if ('/' !in s.file || s.id.startsWith("yt:")) return@withLock
-        var plays = prefs.plays(s.id)
-        // nur eine noch offene Änderung bekommt einen Zeitstempel, sonst setzt der PC neuere Namen auf alte zurück
-        val mine = prefs.name(s.id)
-        val changed = mine?.changed ?: 0L
-        val before = prefs.written(s.id)
-        if (before == null) {
-            // erste Runde mit dieser Installation: Wiedergaben aus einer früheren Installation übernehmen
-            val old = Edits.readInSongFolder(ctx, tree, folderId, s.file, SongData.PHONE_FILE)?.let { SongData.parse(it) }
-            if (old != null && old.plays > 0) { plays += old.plays; prefs.setPlays(s.id, plays) }
-            if (old == null && plays == 0 && changed == 0L) { prefs.setWritten(s.id, "0|0"); return@withLock }
+    private fun pushPlays(ctx: Application, tree: Uri, loaded: LibraryLoader.Loaded) {
+        val songs = loaded.library.songs
+        for (s in songs) if (prefs.written(s.id) == null) {  // neu installiert: Wiedergaben von früher übernehmen
+            if (s.phonePlays > 0) prefs.setPlays(s.id, prefs.plays(s.id) + s.phonePlays)
+            prefs.setWritten(s.id, "1")
         }
-        val now = "$plays|$changed"
-        if (now == before) return@withLock
-        Edits.writeInSongFolder(ctx, tree, folderId, s.file, SongData.PHONE_FILE, SongData(s.id, mine?.title ?: s.title, mine?.artist ?: s.artist, changed, plays).toJson())
-        prefs.setWritten(s.id, now)
+        // nur eine noch offene Änderung bekommt einen Zeitstempel, sonst setzt der PC neuere Namen auf alte zurück
+        val all = songs.mapNotNull { s ->
+            val plays = prefs.plays(s.id)
+            prefs.name(s.id)?.copy(plays = plays) ?: if (plays > 0) SongData(s.id, s.title, s.artist, 0, plays) else null
+        }
+        val text = SongData.list(all)
+        if (all.isEmpty() || text == prefs.sentPlays) return
+        Edits.send(ctx, tree, loaded.folderId, Edits.PLAYS, "json", text)
+        prefs.sentPlays = text
     }
 
     private fun publish() {
@@ -277,18 +273,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 val renamed = Edits.clean(title) != s.title || Edits.clean(artist) != s.artist
                 withContext(Dispatchers.IO) {
                     if (local) Edits.saveLocal(ctx, s.id, title.trim(), artist.trim(), cover, cuts)
-                    else Edits.saveToCloud(ctx, Uri.parse(prefs.treeUri), folderId ?: error("Bibliothek zuerst aktualisieren"), s.id, title, artist, cover, cuts)
+                    else Edits.saveToCloud(ctx, Uri.parse(prefs.treeUri), folderId ?: error("Bibliothek zuerst aktualisieren"), s.id, title, artist, cover, cuts ?: s.cuts)
                 }
                 if (!local && renamed) rename(s.id, title, artist)
                 publish()
                 if (renamed && cuts == null) updateQueue(s.id)
                 if (!local && renamed) withContext(Dispatchers.IO) {  // gleich in die Cloud; klappt es nicht, holt refresh() es nach und meldet Fehler
-                    runCatching {
-                        val tree = Uri.parse(prefs.treeUri)
-                        val root = folderId ?: return@runCatching
-                        pushNames(ctx, tree, root)
-                        writePhoneFile(ctx, tree, root, s)
-                    }
+                    runCatching { pushNames(ctx, Uri.parse(prefs.treeUri), folderId ?: return@runCatching) }
                 }
                 if (!local) refresh()
             } catch (e: Exception) {
