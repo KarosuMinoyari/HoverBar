@@ -150,7 +150,7 @@ Eigene App im Ordner `HoverMusic/` (Kotlin, Jetpack Compose, Media3), mit eigene
 - **Favoriten und „Zuletzt“** liegen lokal auf dem Handy (die Favoriten vom PC werden einmal übernommen). Die Bibliothek wird beim Start und über den Aktualisieren-Knopf neu gelesen und für den Start ohne Netz zwischengespeichert. Die Songs selbst streamt oder lädt der Cloud-Anbieter beim Abspielen; wer sie offline braucht, markiert den Ordner im Cloud-App als „offline verfügbar“.
 - **App-Symbol:** Farbe unter Einstellungen → Aussehen.
 - **Widgets:** drei zur Auswahl in der Widget-Liste des Startbildschirms.
-  - **HoverMusic Schallplatte:** drehende Platte mit dem Cover, dahinter zwei Notensysteme mit Schlussstrich, großer Start/Stopp-Kreis, Vor (oben) und Zurück (unten) als Farbverläufe in den Linien, darunter Songname und Artist. Wandernde Noten lassen sich ausschalten.
+  - **HoverMusic Schallplatte:** drehende Platte mit dem Cover, dahinter zwei Notensysteme mit Schlussstrich, großer Start/Stopp-Kreis, links und rechts davon Zurück und Vor als Farbverläufe zwischen den beiden Systemen, darunter Songname und Artist. Wandernde Noten lassen sich ausschalten.
   - **HoverMusic Boxen:** Cover und große Knöpfe in abgerundeten Boxen, darunter Songname und Artist.
   - Bei beiden sind alle Farben per Hexcode einstellbar, der Hintergrund auch durchsichtig. Bewegt wird nur, solange Musik läuft.
   - **HoverMusic (schlicht):** Cover (öffnet die App), Titel und Zurück/Play/Weiter. Beim Ablegen wählbar: Farbe, Größe von Schrift und Knöpfen, gefüllt oder schwebend, Fortschrittsleiste (aus, weil sie jede Sekunde aktualisiert). Läuft nichts, öffnen die Knöpfe die App.

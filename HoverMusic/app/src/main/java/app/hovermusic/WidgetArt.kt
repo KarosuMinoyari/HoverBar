@@ -24,25 +24,27 @@ class WidgetGeo(val w: Float, val h: Float, val dp: Float, val vinyl: Boolean) {
     val text = Box(pad, h - pad - max(24 * dp, h * 0.2f), w - pad, h - pad)
     private val top = Box(pad, pad, w - pad, text.t - 6 * dp)
     // Boxen: das Cover gibt in schmalen Widgets nach, damit jeder Knopf mindestens 44 dp breit bleibt
-    private val d = min(top.h, if (vinyl) top.w * 0.42f else min(top.w * 0.42f, top.w - (3 * 8 + 3.4f * 44) * dp))
+    private val d = min(top.h, if (vinyl) top.w * 0.4f else min(top.w * 0.42f, top.w - (3 * 8 + 3.4f * 44) * dp))
     val cover = Box(pad, top.cy - d / 2, pad + d, top.cy + d / 2)
     val play: Box
     val prev: Box
     val next: Box
 
-    /** Abstand zweier Notenlinien; die Systeme liegen bei -5..-1 und +1..+5 Abständen um die Mitte. */
-    val line = d * 0.35f * 0.9f / 5
+    /** Halbe Lücke zwischen den beiden Notensystemen; darin liegen Vor und Zurück. */
+    val gap = d * 0.35f * 0.38f
+    /** Abstand zweier Notenlinien; beide Systeme zusammen reichen fast so hoch wie der Kreis. */
+    val line = (d * 0.35f * 0.9f - gap) / 4
     val staffEnd = w - pad - 2 * dp
     /** Hier wandern die Noten: ab der Plattenmitte bis zum Schlussstrich, mit Platz für die Hälse. */
-    val notes = Box(cover.cx, top.cy - 7 * line, staffEnd - 5 * dp, top.cy + 7 * line)
+    val notes = Box(cover.cx, top.cy - gap - 6 * line, staffEnd - 5 * dp, top.cy + gap + 6 * line)
 
     init {
         if (vinyl) {
             val r = d * 0.35f
-            val cx = max(w / 2, cover.r + 4 * dp + r)
+            val cx = (cover.r + staffEnd) / 2
             play = Box(cx - r, top.cy - r, cx + r, top.cy + r)
-            next = Box(play.r, top.t, w - pad, top.cy)
-            prev = Box(play.r, top.cy, w - pad, top.b)
+            next = Box(play.r, cover.t, w - pad, cover.b)
+            prev = Box(cover.r, cover.t, play.l, cover.b)
         } else {
             val gap = 8 * dp
             val unit = (w - pad - cover.r - 3 * gap) / 3.4f
@@ -83,15 +85,12 @@ class WidgetArt(private val g: WidgetGeo, private val style: WidgetStyle) {
         if (g.vinyl) {
             val cy = g.play.cy
             val s = g.line
-            for ((color, top) in listOf(style.hex[WidgetStyle.NEXT] to cy - 5 * s, style.hex[WidgetStyle.PREV] to cy + s)) {
-                val p = fill(color).apply { shader = LinearGradient(g.play.cx, 0f, g.staffEnd, 0f, color, alpha(color, 0), Shader.TileMode.CLAMP) }
-                c.drawRect(g.play.cx, top, g.staffEnd, top + 4 * s, p)
-            }
             val lines = stroke(alpha(ink, 170), max(1f, 1.1f * g.dp))
-            for (i in 1..5) for (y in listOf(cy - i * s, cy + i * s)) c.drawLine(g.cover.cx, y, g.staffEnd, y, lines)
+            for (i in 0..4) for (y in listOf(cy - g.gap - i * s, cy + g.gap + i * s)) c.drawLine(g.cover.cx, y, g.staffEnd, y, lines)
+            val half = g.gap + 4 * s
             // Schlussstrich: dünn, dann dick
-            c.drawRect(g.staffEnd - 6 * g.dp, cy - 5 * s, g.staffEnd - 4.8f * g.dp, cy + 5 * s, fill(ink))
-            c.drawRect(g.staffEnd - 3 * g.dp, cy - 5 * s, g.staffEnd, cy + 5 * s, fill(ink))
+            c.drawRect(g.staffEnd - 6 * g.dp, cy - half, g.staffEnd - 4.8f * g.dp, cy + half, fill(ink))
+            c.drawRect(g.staffEnd - 3 * g.dp, cy - half, g.staffEnd, cy + half, fill(ink))
             if (still) {
                 c.save()
                 c.translate(g.notes.l, g.notes.t)
@@ -132,7 +131,7 @@ class WidgetArt(private val g: WidgetGeo, private val style: WidgetStyle) {
             Note(0.46f, 1, true, 0), Note(0.55f, -2, false, 2), Note(0.68f, 2, true, 1), Note(0.78f, -1, false, 0), Note(0.86f, -3, true, 2),
         )) {
             val x = n.at * g.notes.w
-            val y = mid + (if (n.upper) -3 else 3) * s - n.step * s / 2
+            val y = mid + (if (n.upper) -1 else 1) * (g.gap + 2 * s) - n.step * s / 2
             val up = if (n.step > 0) -1 else 1  // hohe Noten: Hals nach unten
             val sx = x + up * s * 0.58f
             val ey = y - up * 3 * s
@@ -200,14 +199,19 @@ class WidgetArt(private val g: WidgetGeo, private val style: WidgetStyle) {
                 shader = LinearGradient(b.cx, b.cy, b.cx + dir * b.w * 0.36f, b.cy - dir * b.w * 0.36f, 0, 0x38FFFFFF, Shader.TileMode.CLAMP)
             })
             val r = g.play.w / 2
+            // Vor und Zurück: vom Kreis aus ins Durchsichtige, etwas dünner als die Lücke zwischen den Systemen
+            val thin = g.gap * 0.84f
+            for ((i, end) in listOf(WidgetStyle.PREV to g.cover.r, WidgetStyle.NEXT to g.staffEnd - 6 * dp)) {
+                val color = style.hex[i]
+                val p = fill(color).apply { shader = LinearGradient(if (end < g.play.cx) g.play.l else g.play.r, 0f, end, 0f, color, alpha(color, 0), Shader.TileMode.CLAMP) }
+                c.drawRect(min(g.play.cx, end), g.play.cy - thin, max(g.play.cx, end), g.play.cy + thin, p)
+            }
             for (i in 1..3) c.drawCircle(g.play.cx, g.play.cy + dp, r + i * dp, fill(0x22000000))
             c.drawCircle(g.play.cx, g.play.cy, r, glossy(play, g.play))
             c.drawCircle(g.play.cx, g.play.cy, r - dp, stroke(0x55FFFFFF, 1.5f * dp))
-            // Symbole im jeweiligen System, mit Schatten statt Fläche dahinter
-            val x = g.play.r + (g.staffEnd - g.play.r) * 0.42f
-            for ((dir, y) in listOf(1 to g.play.cy - 3 * g.line, -1 to g.play.cy + 3 * g.line)) {
-                skip(c, x + dp, y + dp, 3.2f * g.line, dir, 0x88000000.toInt())
-                skip(c, x, y, 3.2f * g.line, dir, WidgetStyle.contentColor(style.hex[if (dir > 0) WidgetStyle.NEXT else WidgetStyle.PREV]))
+            for ((dir, x) in listOf(1 to (g.play.r + g.staffEnd - 6 * dp) / 2, -1 to (g.cover.r + g.play.l) / 2)) {
+                skip(c, x + dp, g.play.cy + dp, 1.25f * thin, dir, 0x88000000.toInt())
+                skip(c, x, g.play.cy, 1.25f * thin, dir, WidgetStyle.contentColor(style.hex[if (dir > 0) WidgetStyle.NEXT else WidgetStyle.PREV]))
             }
         } else for ((b, i) in listOf(g.prev to WidgetStyle.PREV, g.play to WidgetStyle.PLAY, g.next to WidgetStyle.NEXT)) {
             val color = style.hex[i]

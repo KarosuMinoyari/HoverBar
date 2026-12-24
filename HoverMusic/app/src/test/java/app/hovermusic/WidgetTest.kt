@@ -28,8 +28,9 @@ class WidgetTest {
             if (!vinyl) for (b in listOf(g.play, g.prev, g.next)) assertTrue(name, b.w > 43.9f && b.h > 43.9f)
             for (b in listOf(g.play, g.prev, g.next)) assertTrue(name, b.l >= g.cover.r && b.b <= g.text.t)
             if (vinyl) {
+                assertTrue(name, g.prev.r <= g.play.l && g.next.l >= g.play.r)
                 assertEquals(name, 0.7f, g.play.w / g.cover.w, 0.01f)
-                assertTrue(name, g.play.h > 10 * g.line && g.play.h < g.cover.h)  // über die Linien hinaus, kleiner als die Platte
+                assertTrue(name, g.play.h > 2 * (g.gap + 4 * g.line) && g.play.h < g.cover.h)  // über die Linien hinaus, kleiner als die Platte
             }
         }
     }
