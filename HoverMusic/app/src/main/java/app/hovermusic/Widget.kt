@@ -13,11 +13,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
-import android.os.Build
-import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
-import android.util.SizeF
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -120,24 +117,7 @@ object Widgets {
             for (id in ids(app)) {
                 val style = WidgetStyle.load(app, id)
                 val vinyl = vinyl(app, id)
-                manager.updateAppWidget(id, if (vinyl == null) views(app, style, s, cover, layoutFor(manager, id)) else {
-                    val o = manager.getAppWidgetOptions(id)
-                    // Ab Android 12 nennt der Startbildschirm alle Größen (hoch und quer) und nimmt selbst die passende
-                    @Suppress("DEPRECATION")
-                    val sizes = if (Build.VERSION.SDK_INT < 31) null else o.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
-                        ?.filter { it.width >= 1 && it.height >= 1 }?.distinct()?.take(16)
-                    if (!sizes.isNullOrEmpty()) {
-                        manager.updateAppWidget(id, RemoteViews(sizes.associateWith {
-                            artViews(app, style, s, cover, vinyl, it.width.toInt(), it.height.toInt(), sizes.size)
-                        }))
-                        continue
-                    }
-                    // shortcut: vor Android 12 nur die aktuelle Ausrichtung; nach dem Drehen passt es erst nach dem nächsten Neuzeichnen
-                    val land = app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                    val w = o.getInt(if (land) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
-                    val h = o.getInt(if (land) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
-                    artViews(app, style, s, cover, vinyl, if (w > 0) w else 320, if (h > 0) h else 170)
-                })
+                manager.updateAppWidget(id, if (vinyl == null) views(app, style, s, cover, layoutFor(manager, id)) else artViews(app, style, s, cover, vinyl))
             }
             done()
         }
@@ -207,57 +187,57 @@ object Widgets {
         ctx, name.hashCode(), Intent(ctx, WidgetProvider::class.java).setAction("app.hovermusic.widget.$name"), PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /** Schallplatte oder Boxen in der Größe [wDp] x [hDp]; auch für die Vorschau beim Anpassen. [sizes]: so viele Größen gehen zusammen ans System. */
-    fun artViews(ctx: Context, style: WidgetStyle, s: NowState, cover: Bitmap?, vinyl: Boolean, wDp: Int, hDp: Int, sizes: Int = 1): RemoteViews {
+    /** Schallplatte oder Boxen; die Größe regelt das Layout selbst. Auch für die Vorschau beim Anpassen. */
+    fun artViews(ctx: Context, style: WidgetStyle, s: NowState, cover: Bitmap?, vinyl: Boolean): RemoteViews {
         val screen = ctx.resources.displayMetrics
-        val real = WidgetGeo(wDp * screen.density, hDp * screen.density, screen.density, vinyl)
-        // Android lehnt Widgets ab, deren Bilder zusammen mehr als 1,5 Bildschirme groß sind: sehr große gröber zeichnen
-        val used = 2 * real.w * real.h + if (vinyl) 2 * real.notes.w * real.notes.h + real.cover.w * real.cover.h else 0f
-        val scale = minOf(1f, kotlin.math.sqrt(1.2f * screen.widthPixels * screen.heightPixels / sizes / used))
-        val art = WidgetArt(WidgetGeo(real.w * scale, real.h * scale, real.dp * scale, vinyl), style)
-        val travel = vinyl && style.notes && s.playing
+        // Android lehnt Widgets ab, deren Bilder zusammen mehr als 1,5 Bildschirme groß sind; so bleibt es unter 0,8
+        val art = WidgetArt(minOf(480f, minOf(screen.widthPixels, screen.heightPixels) * 0.42f), style)
+        val v = RemoteViews(ctx.packageName, if (!vinyl) R.layout.widget_boxes else if (s.playing) R.layout.widget_vinyl_playing else R.layout.widget_vinyl)
+        fun show(view: Int, on: Boolean) = v.setViewVisibility(view, if (on) View.VISIBLE else View.GONE)
+        fun tint(view: Int, i: Int) = v.setInt(view, "setColorFilter", style.hex[i])
 
-        val v = RemoteViews(ctx.packageName, if (s.playing) R.layout.widget_art_playing else R.layout.widget_art)
-        v.setImageViewBitmap(R.id.w_base, art.base(cover, still = vinyl && style.notes && !s.playing))
-        v.setImageViewBitmap(R.id.w_front, art.front(s.playing))
-        fun place(view: Int, b: Box) = v.setViewPadding(view, b.l.toInt(), b.t.toInt(), (real.w - b.r).toInt(), (real.h - b.b).toInt())
-        v.setViewVisibility(R.id.w_notes_area, if (travel) View.VISIBLE else View.GONE)
-        if (travel) {
-            place(R.id.w_notes_area, real.notes)
-            val strip = art.strip()
-            for (view in listOf(R.id.w_notes_a, R.id.w_notes_b)) v.setImageViewBitmap(view, strip)
-        }
-        v.setViewVisibility(R.id.w_disc_area, if (vinyl) View.VISIBLE else View.GONE)
+        show(R.id.w_background, style.filled)
+        tint(R.id.w_background, WidgetStyle.BACK)
         if (vinyl) {
-            place(R.id.w_disc_area, real.cover)
+            v.setImageViewBitmap(R.id.w_staff, art.staff())
+            v.setImageViewBitmap(R.id.w_bar, art.bar())
+            show(R.id.w_notes_still, style.notes && !s.playing)
+            show(R.id.w_notes_run, style.notes && s.playing)
+            if (style.notes) {
+                val strip = art.strip()
+                for (view in if (s.playing) listOf(R.id.w_notes_a, R.id.w_notes_b) else listOf(R.id.w_notes_still)) v.setImageViewBitmap(view, strip)
+            }
             val disc = art.disc(cover)
-            v.setViewVisibility(R.id.w_disc_run, if (s.playing) View.VISIBLE else View.GONE)
-            v.setViewVisibility(R.id.w_disc_still, if (s.playing) View.GONE else View.VISIBLE)
-            for (view in listOf(R.id.w_disc_a, R.id.w_disc_b, R.id.w_disc_still)) v.setImageViewBitmap(view, disc)
+            show(R.id.w_disc_still, !s.playing)
+            show(R.id.w_disc_run, s.playing)
+            for (view in if (s.playing) listOf(R.id.w_disc_a, R.id.w_disc_b) else listOf(R.id.w_disc_still)) v.setImageViewBitmap(view, disc)
+            v.setImageViewBitmap(R.id.w_shine, art.shine())
+            v.setImageViewBitmap(R.id.w_fade_prev, art.fade(-1))
+            v.setImageViewBitmap(R.id.w_fade_next, art.fade(1))
+            v.setImageViewBitmap(R.id.w_prev, art.skipOnFade(-1))
+            v.setImageViewBitmap(R.id.w_next, art.skipOnFade(1))
+            v.setImageViewBitmap(R.id.w_play, art.play(s.playing))
+        } else {
+            v.setImageViewBitmap(R.id.w_cover, art.square(cover))
+            tint(R.id.w_prev_back, WidgetStyle.PREV)
+            tint(R.id.w_play_back, WidgetStyle.PLAY)
+            tint(R.id.w_next_back, WidgetStyle.NEXT)
+            v.setImageViewBitmap(R.id.w_prev_icon, art.boxIcon(-1, s.playing))
+            v.setImageViewBitmap(R.id.w_play_icon, art.boxIcon(0, s.playing))
+            v.setImageViewBitmap(R.id.w_next_icon, art.boxIcon(1, s.playing))
         }
 
-        val ink = style.hex[WidgetStyle.INK]
-        place(R.id.w_text_area, real.text)
+        tint(R.id.w_text_back, WidgetStyle.INK)
         v.setTextViewText(R.id.w_title, s.title.ifEmpty { "HoverMusic" })
         v.setTextViewText(R.id.w_artist, s.artist)
-        for (view in listOf(R.id.w_title, R.id.w_artist)) {
-            v.setTextColor(view, ink)
-            v.setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_PX, minOf(real.text.h * 0.5f, real.text.w * 0.07f, 18 * real.dp))
-        }
-        v.setInt(R.id.w_divider, "setBackgroundColor", ink)
-        val shown = if (s.artist.isEmpty()) View.GONE else View.VISIBLE
-        v.setViewVisibility(R.id.w_divider, shown)
-        v.setViewVisibility(R.id.w_artist, shown)
+        for (view in listOf(R.id.w_title, R.id.w_artist)) v.setTextColor(view, style.hex[WidgetStyle.INK])
+        v.setInt(R.id.w_divider, "setBackgroundColor", style.hex[WidgetStyle.INK])
+        show(R.id.w_divider, s.artist.isNotEmpty())
+        show(R.id.w_artist, s.artist.isNotEmpty())
 
         v.setOnClickPendingIntent(R.id.w_root, open(ctx))
-        for ((area, view, box) in listOf(
-            Triple(R.id.w_prev_area, R.id.w_prev to "prev", real.prev),
-            Triple(R.id.w_play_area, R.id.w_play to "toggle", real.play),
-            Triple(R.id.w_next_area, R.id.w_next to "next", real.next),
-        )) {
-            place(area, box)
-            v.setOnClickPendingIntent(view.first, if (s.active) command(ctx, view.second) else open(ctx))
-        }
+        for ((view, command) in listOf(R.id.w_prev to "prev", R.id.w_play to "toggle", R.id.w_next to "next"))
+            v.setOnClickPendingIntent(view, if (s.active) command(ctx, command) else open(ctx))
         return v
     }
 

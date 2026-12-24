@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Boxen.
+     Die Größe steht nirgends fest und kommt auch nicht vom Startbildschirm (der meldet sie nicht immer richtig): w_side ist ein Quadrat, so
+     hoch wie der Platz, aber höchstens ein Teil der Breite. Alles andere richtet sich über w_limit und feste Seitenverhältnisse danach. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:layoutDirection="ltr">
+    <ImageView android:id="@+id/w_background" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_background" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="8dp">
+    <RelativeLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <LinearLayout android:id="@+id/w_limit" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_centerVertical="true"
+            android:orientation="horizontal" android:weightSum="1">
+            <FrameLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight=".38">
+                <ImageView android:id="@+id/w_side" android:layout_width="wrap_content" android:layout_height="wrap_content" android:adjustViewBounds="true"
+                    android:src="@drawable/widget_ratio_square" android:importantForAccessibility="no" />
+            </FrameLayout>
+        </LinearLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" android:layout_alignTop="@id/w_limit" android:layout_alignBottom="@id/w_limit">
+            <ImageView android:id="@+id/w_cover" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+        </FrameLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:layout_alignTop="@id/w_limit" android:layout_alignBottom="@id/w_limit" android:orientation="horizontal">
+            <ImageView android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:src="@drawable/widget_ratio_square" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:weightSum="10"
+                android:gravity="center_vertical">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="8" android:orientation="horizontal">
+                <FrameLayout android:id="@+id/w_prev" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                    android:layout_marginStart="8dp" android:contentDescription="Zurück">
+                    <ImageView android:id="@+id/w_prev_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_button" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_gloss" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                    <ImageView android:id="@+id/w_prev_icon" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+                </FrameLayout>
+                <FrameLayout android:id="@+id/w_play" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.4"
+                    android:layout_marginStart="8dp" android:contentDescription="Play oder Pause">
+                    <ImageView android:id="@+id/w_play_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_button" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_gloss" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                    <ImageView android:id="@+id/w_play_icon" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+                </FrameLayout>
+                <FrameLayout android:id="@+id/w_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                    android:layout_marginStart="8dp" android:contentDescription="Weiter">
+                    <ImageView android:id="@+id/w_next_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_button" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_gloss" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                    <ImageView android:id="@+id/w_next_icon" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+                </FrameLayout>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </RelativeLayout>
+    <FrameLayout android:layout_width="match_parent" android:layout_height="30dp" android:layout_marginTop="6dp">
+        <ImageView android:id="@+id/w_text_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_textbox" android:scaleType="fitXY" android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+            <TextView android:id="@+id/w_title" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="3"
+                android:gravity="center" android:maxLines="1" android:ellipsize="end" android:textStyle="bold" android:includeFontPadding="false"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="11sp" android:autoSizeMaxTextSize="16sp"
+                android:paddingStart="10dp" android:paddingEnd="8dp" />
+            <ImageView android:id="@+id/w_divider" android:layout_width="1.5dp" android:layout_height="match_parent"
+                android:layout_marginTop="5dp" android:layout_marginBottom="5dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/w_artist" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="2"
+                android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="11sp" android:autoSizeMaxTextSize="16sp"
+                android:paddingStart="8dp" android:paddingEnd="10dp" />
+        </LinearLayout>
+    </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

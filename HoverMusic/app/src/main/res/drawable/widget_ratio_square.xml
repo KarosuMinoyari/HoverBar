@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Unsichtbar: hält in den Widgets nur das Seitenverhältnis (Breite zu Höhe 1) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <size android:width="1000dp" android:height="1000dp" />
+    <solid android:color="#00000000" />
+</shape>

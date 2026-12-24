@@ -12,7 +12,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -126,10 +125,9 @@ private fun Art(style: WidgetStyle, vinyl: Boolean, valid: (Boolean) -> Unit, ch
     val ctx = LocalContext.current
     val now = remember { Widgets.load(ctx) }
     val cover by produceState<Bitmap?>(null) { value = withContext(Dispatchers.IO) { Widgets.cover(ctx, now.cover) } }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(180.dp)) {
-        val width = maxWidth.value.toInt()
-        val views = remember(style, cover, width) {
-            Widgets.artViews(ctx, style, now.copy(title = now.title.ifEmpty { "Songname" }, artist = now.artist.ifEmpty { "Artist" }, playing = true), cover, vinyl, width, 180)
+    Box(Modifier.fillMaxWidth().height(180.dp)) {
+        val views = remember(style, cover) {
+            Widgets.artViews(ctx, style, now.copy(title = now.title.ifEmpty { "Songname" }, artist = now.artist.ifEmpty { "Artist" }, playing = true), cover, vinyl)
         }
         AndroidView({ FrameLayout(it) }, Modifier.fillMaxSize()) { it.removeAllViews(); it.addView(views.apply(ctx, it)) }
     }

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Schallplatte. Drehen und Wandern: der ViewFlipper wechselt im Takt der Animation zwischen zwei gleichen Bildern und startet sie so immer neu;
+     das läuft im Startbildschirm und nur, solange er zu sehen ist. layoutAnimation deckt die erste Runde ab.
+     Die Größe steht nirgends fest und kommt auch nicht vom Startbildschirm (der meldet sie nicht immer richtig): w_side ist ein Quadrat, so
+     hoch wie der Platz, aber höchstens ein Teil der Breite. Alles andere richtet sich über w_limit und feste Seitenverhältnisse danach. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:layoutDirection="ltr">
+    <ImageView android:id="@+id/w_background" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_background" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="8dp">
+    <RelativeLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <LinearLayout android:id="@+id/w_limit" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_centerVertical="true"
+            android:orientation="horizontal" android:weightSum="1">
+            <FrameLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight=".43">
+                <ImageView android:id="@+id/w_side" android:layout_width="wrap_content" android:layout_height="wrap_content" android:adjustViewBounds="true"
+                    android:src="@drawable/widget_ratio_square" android:importantForAccessibility="no" />
+            </FrameLayout>
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:layout_alignTop="@id/w_limit" android:layout_alignBottom="@id/w_limit" android:orientation="horizontal">
+            <ImageView android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:src="@drawable/widget_ratio_half" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1">
+                <ImageView android:id="@+id/w_staff" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                <ImageView android:id="@+id/w_bar" android:layout_width="8dp" android:layout_height="match_parent" android:layout_gravity="end" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginEnd="8dp">
+                    <ImageView android:id="@+id/w_notes_still" android:layout_width="wrap_content" android:layout_height="match_parent" android:layout_marginEnd="-6000dp"
+                        android:adjustViewBounds="true" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                    <ViewFlipper android:id="@+id/w_notes_run" android:layout_width="match_parent" android:layout_height="match_parent"
+                        android:autoStart="true" android:flipInterval="14000" android:inAnimation="@anim/widget_travel" android:layoutAnimation="@anim/widget_travel_first">
+                        <ImageView android:id="@+id/w_notes_a" android:layout_width="wrap_content" android:layout_height="match_parent" android:layout_marginEnd="-6000dp"
+                        android:adjustViewBounds="true" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                        <ImageView android:id="@+id/w_notes_b" android:layout_width="wrap_content" android:layout_height="match_parent" android:layout_marginEnd="-6000dp"
+                        android:adjustViewBounds="true" android:scaleType="fitXY" android:importantForAccessibility="no" />
+                    </ViewFlipper>
+                </FrameLayout>
+            </FrameLayout>
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:layout_alignTop="@id/w_limit" android:layout_alignBottom="@id/w_limit" android:orientation="horizontal">
+            <ImageView android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:src="@drawable/widget_ratio_square" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+            <ImageView android:id="@+id/w_fade_prev" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitXY" android:importantForAccessibility="no" />
+            <ImageView android:id="@+id/w_fade_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="8dp" android:scaleType="fitXY" android:importantForAccessibility="no" />
+        </LinearLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" android:layout_alignTop="@id/w_limit" android:layout_alignBottom="@id/w_limit">
+            <ImageView android:id="@+id/w_disc_still" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+            <ViewFlipper android:id="@+id/w_disc_run" android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:autoStart="true" android:flipInterval="6000" android:inAnimation="@anim/widget_spin" android:layoutAnimation="@anim/widget_spin_first">
+                    <ImageView android:id="@+id/w_disc_a" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+                    <ImageView android:id="@+id/w_disc_b" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+                </ViewFlipper>
+            <ImageView android:id="@+id/w_shine" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+        </FrameLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:layout_alignTop="@id/w_limit" android:layout_alignBottom="@id/w_limit" android:orientation="horizontal" android:paddingEnd="8dp">
+            <ImageView android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:src="@drawable/widget_ratio_square" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+            <ImageView android:id="@+id/w_prev" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="Zurück" />
+            <ImageView android:id="@+id/w_play" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:scaleType="fitCenter" android:contentDescription="Play oder Pause" />
+            <ImageView android:id="@+id/w_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="Weiter" />
+        </LinearLayout>
+    </RelativeLayout>
+    <FrameLayout android:layout_width="match_parent" android:layout_height="30dp" android:layout_marginTop="6dp">
+        <ImageView android:id="@+id/w_text_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_textbox" android:scaleType="fitXY" android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+            <TextView android:id="@+id/w_title" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="3"
+                android:gravity="center" android:maxLines="1" android:ellipsize="end" android:textStyle="bold" android:includeFontPadding="false"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="11sp" android:autoSizeMaxTextSize="16sp"
+                android:paddingStart="10dp" android:paddingEnd="8dp" />
+            <ImageView android:id="@+id/w_divider" android:layout_width="1.5dp" android:layout_height="match_parent"
+                android:layout_marginTop="5dp" android:layout_marginBottom="5dp" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/w_artist" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="2"
+                android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="11sp" android:autoSizeMaxTextSize="16sp"
+                android:paddingStart="8dp" android:paddingEnd="10dp" />
+        </LinearLayout>
+    </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

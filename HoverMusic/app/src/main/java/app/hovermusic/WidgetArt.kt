@@ -18,47 +18,18 @@ data class Box(val l: Float, val t: Float, val r: Float, val b: Float) {
     val cy get() = (t + b) / 2
 }
 
-/** Wo im Widget was liegt, in Pixeln. [dp] = Pixel pro dp. */
-class WidgetGeo(val w: Float, val h: Float, val dp: Float, val vinyl: Boolean) {
-    private val pad = min(8 * dp, h * 0.07f)
-    val text = Box(pad, h - pad - max(min(24 * dp, h * 0.28f), h * 0.2f), w - pad, h - pad)
-    private val top = Box(pad, pad, w - pad, text.t - pad * 0.75f)
-    // Das Cover gibt in schmalen Widgets nach: neben dem Kreis bleiben je 36 dp, Boxen sind ab 250 dp Breite mindestens 44 dp breit
-    private val d = minOf(top.h, top.w * 0.46f, if (vinyl) (top.w - 74 * dp) / 1.7f else top.w - 3 * 8 * dp - 3.4f * min(44 * dp, top.w * 0.188f))
-    val cover = Box(pad, top.cy - d / 2, pad + d, top.cy + d / 2)
-    val play: Box
-    val prev: Box
-    val next: Box
-
-    /** Halbe Lücke zwischen den beiden Notensystemen; darin liegen Vor und Zurück. */
-    val gap = d * 0.35f * 0.38f
-    /** Abstand zweier Notenlinien; beide Systeme zusammen reichen fast so hoch wie der Kreis. */
-    val line = (d * 0.35f * 0.9f - gap) / 4
-    val staffEnd = w - pad - 2 * dp
-    /** Hier wandern die Noten: ab der Plattenmitte bis zum Schlussstrich, mit Platz für die Hälse. */
-    val notes = Box(cover.cx, top.cy - gap - 6 * line, staffEnd - 5 * dp, top.cy + gap + 6 * line)
-
-    init {
-        if (vinyl) {
-            val r = d * 0.35f
-            val cx = (cover.r + staffEnd) / 2
-            play = Box(cx - r, top.cy - r, cx + r, top.cy + r)
-            next = Box(play.r, cover.t, w - pad, cover.b)
-            prev = Box(cover.r, cover.t, play.l, cover.b)
-        } else {
-            val gap = 8 * dp
-            val unit = (w - pad - cover.r - 3 * gap) / 3.4f
-            val half = max(d * 0.72f, min(48 * dp, top.h)) / 2
-            fun box(l: Float, width: Float) = Box(l, top.cy - half, l + width, top.cy + half)
-            prev = box(cover.r + gap, unit)
-            play = box(prev.r + gap, unit * 1.4f)
-            next = box(play.r + gap, unit)
-        }
+/**
+ * Zeichnet die einzelnen Bilder der beiden großen Widgets (Schallplatte und Boxen); angeordnet werden sie in widget_vinyl.xml und widget_boxes.xml.
+ * [d] = Kantenlänge der Platte in Pixeln: nur die Schärfe, gezeigt wird in der Größe, die das Widget gerade hat.
+ */
+class WidgetArt(private val d: Float, private val style: WidgetStyle) {
+    private companion object {  // Maße als Anteil der Plattenhöhe
+        const val GAP = 0.133f  // halbe Lücke zwischen den beiden Notensystemen; darin liegen Vor und Zurück
+        const val LINE = 0.0455f  // Abstand zweier Notenlinien
+        const val PERIOD = 2.5f  // so breit, dann wiederholen sich die Noten
+        const val PERIODS = 6  // wie in anim/widget_travel.xml
     }
-}
 
-/** Zeichnet die Bilder der beiden großen Widgets (Schallplatte und Boxen). */
-class WidgetArt(private val g: WidgetGeo, private val style: WidgetStyle) {
     private val ink = style.hex[WidgetStyle.INK]
 
     private fun fill(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
@@ -76,45 +47,35 @@ class WidgetArt(private val g: WidgetGeo, private val style: WidgetStyle) {
         return fill(color).apply { shader = LinearGradient(b.l, b.t, b.r, b.b, mix(255, 0.22f), mix(0, 0.22f), Shader.TileMode.CLAMP) }
     }
 
-    /** Alles unter Platte und Noten. [still]: Noten stehen fest im Bild (pausiert). */
-    fun base(cover: Bitmap?, still: Boolean): Bitmap {
-        val out = bitmap(g.w, g.h)
-        val c = Canvas(out)
-        if (style.filled) c.round(Box(0f, 0f, g.w, g.h), 22 * g.dp, fill(style.hex[WidgetStyle.BACK]))
-        if (g.vinyl) {
-            val cy = g.play.cy
-            val s = g.line
-            val lines = stroke(alpha(ink, 170), max(1f, 1.1f * g.dp))
-            for (i in 0..4) for (y in listOf(cy - g.gap - i * s, cy + g.gap + i * s)) c.drawLine(g.cover.cx, y, g.staffEnd, y, lines)
-            val half = g.gap + 4 * s
-            // Schlussstrich: dünn, dann dick
-            c.drawRect(g.staffEnd - 6 * g.dp, cy - half, g.staffEnd - 4.8f * g.dp, cy + half, fill(ink))
-            c.drawRect(g.staffEnd - 3 * g.dp, cy - half, g.staffEnd, cy + half, fill(ink))
-            if (still) {
-                c.save()
-                c.translate(g.notes.l, g.notes.t)
-                notes(c)
-                c.restore()
-            }
-        } else picture(c, g.cover, cover, g.cover.w * 0.16f)
-        c.round(g.text, 10 * g.dp, fill(alpha(ink, 34)))
-        c.round(g.text, 10 * g.dp, stroke(alpha(ink, 90), g.dp))
-        return out
+    /** Die beiden Notensysteme; überall gleich, darf also in die Breite gezogen werden. */
+    fun staff(): Bitmap = bitmap(8f, d).also {
+        val c = Canvas(it)
+        val lines = stroke(alpha(ink, 170), max(1f, d * 0.0085f))
+        for (i in 0..4) for (y in listOf(-1, 1).map { s -> d / 2 + s * d * (GAP + i * LINE) }) c.drawLine(0f, y, 8f, y, lines)
     }
 
-    /** Zwei gleiche Abschnitte nebeneinander: um einen verschoben sieht es wieder gleich aus. */
+    /** Schlussstrich: dünn, dann dick. */
+    fun bar(): Bitmap = bitmap(32f, d).also {
+        val half = d * (GAP + 4 * LINE + 0.004f)
+        Canvas(it).drawRect(8f, d / 2 - half, 13f, d / 2 + half, fill(ink))
+        Canvas(it).drawRect(20f, d / 2 - half, 32f, d / 2 + half, fill(ink))
+    }
+
+    /** Gleiche Abschnitte nebeneinander: um einen verschoben sieht es wieder gleich aus. Gröber gezeichnet, weil sehr breit. */
     fun strip(): Bitmap {
-        val out = bitmap(2 * g.notes.w, g.notes.h)
+        val h = min(220f, d / 2)
+        val out = bitmap(h * PERIOD * PERIODS, h)
         val c = Canvas(out)
-        notes(c)
-        c.translate(g.notes.w, 0f)
-        notes(c)
+        repeat(PERIODS) {
+            notes(c, h)
+            c.translate(h * PERIOD, 0f)
+        }
         return out
     }
 
-    private fun notes(c: Canvas) {
-        val s = g.line
-        val mid = g.notes.h / 2
+    private fun notes(c: Canvas, h: Float) {
+        val s = h * LINE
+        val mid = h / 2
         val soft = alpha(ink, 165)  // zurückhaltend, damit die Symbole darüber lesbar bleiben
         val p = fill(soft)
         val stem = stroke(soft, max(1f, s * 0.16f))
@@ -129,8 +90,8 @@ class WidgetArt(private val g: WidgetGeo, private val style: WidgetStyle) {
             Note(0.05f, -1, true, 1), Note(0.12f, 0, false, 0), Note(0.24f, -2, true, 2), Note(0.34f, 1, false, 1),
             Note(0.46f, 1, true, 0), Note(0.55f, -2, false, 2), Note(0.68f, 2, true, 1), Note(0.78f, -1, false, 0), Note(0.86f, -3, true, 2),
         )) {
-            val x = n.at * g.notes.w
-            val y = mid + (if (n.upper) -1 else 1) * (g.gap + 2 * s) - n.step * s / 2
+            val x = n.at * h * PERIOD
+            val y = mid + (if (n.upper) -1 else 1) * (h * GAP + 2 * s) - n.step * s / 2
             val up = if (n.step > 0) -1 else 1  // hohe Noten: Hals nach unten
             val sx = x + up * s * 0.58f
             val ey = y - up * 3 * s
@@ -154,7 +115,6 @@ class WidgetArt(private val g: WidgetGeo, private val style: WidgetStyle) {
 
     /** Schallplatte mit dem Cover in der Mitte. */
     fun disc(cover: Bitmap?): Bitmap {
-        val d = g.cover.w
         val out = bitmap(d, d)
         val c = Canvas(out)
         val m = d / 2
@@ -186,41 +146,55 @@ class WidgetArt(private val g: WidgetGeo, private val style: WidgetStyle) {
         c.drawRect(b.cx - u, b.cy - 2.6f * u, b.cx + 2.2f * u, b.cy - 1.7f * u, white)
     }
 
-    /** Alles über der Platte: Glanz, Knöpfe und Symbole. */
-    fun front(playing: Boolean): Bitmap {
-        val out = bitmap(g.w, g.h)
-        val c = Canvas(out)
-        val dp = g.dp
-        val play = style.hex[WidgetStyle.PLAY]
-        if (g.vinyl) {
-            val b = g.cover
-            for (dir in listOf(1f, -1f)) c.drawCircle(b.cx, b.cy, b.w / 2, fill(-1).apply {  // steht still, während sich die Platte dreht
-                shader = LinearGradient(b.cx, b.cy, b.cx + dir * b.w * 0.36f, b.cy - dir * b.w * 0.36f, 0, 0x38FFFFFF, Shader.TileMode.CLAMP)
-            })
-            val r = g.play.w / 2
-            // Vor und Zurück: vom Kreis aus ins Durchsichtige, etwas dünner als die Lücke zwischen den Systemen
-            val thin = g.gap * 0.84f
-            for ((i, end) in listOf(WidgetStyle.PREV to g.cover.r, WidgetStyle.NEXT to g.staffEnd - 6 * dp)) {
-                val color = style.hex[i]
-                val p = fill(color).apply { shader = LinearGradient(if (end < g.play.cx) g.play.l else g.play.r, 0f, end, 0f, color, alpha(color, 0), Shader.TileMode.CLAMP) }
-                c.drawRect(min(g.play.cx, end), g.play.cy - thin, max(g.play.cx, end), g.play.cy + thin, p)
-            }
-            for (i in 1..3) c.drawCircle(g.play.cx, g.play.cy + dp, r + i * dp, fill(0x22000000))
-            c.drawCircle(g.play.cx, g.play.cy, r, glossy(play, g.play))
-            c.drawCircle(g.play.cx, g.play.cy, r - dp, stroke(0x55FFFFFF, 1.5f * dp))
-            for ((dir, x) in listOf(1 to (g.play.r + g.staffEnd - 6 * dp) / 2, -1 to (g.cover.r + g.play.l) / 2)) {
-                skip(c, x + dp, g.play.cy + dp, 1.25f * thin, dir, 0x88000000.toInt())
-                skip(c, x, g.play.cy, 1.25f * thin, dir, WidgetStyle.contentColor(style.hex[if (dir > 0) WidgetStyle.NEXT else WidgetStyle.PREV]))
-            }
-        } else for ((b, i) in listOf(g.prev to WidgetStyle.PREV, g.play to WidgetStyle.PLAY, g.next to WidgetStyle.NEXT)) {
-            val color = style.hex[i]
-            val r = min(20 * dp, b.w * 0.35f)
-            c.round(b, r, glossy(color, b))
-            c.round(b, r, stroke(0x40FFFFFF, dp))
-            if (i != WidgetStyle.PLAY) skip(c, b.cx, b.cy, min(b.w, b.h) * 0.5f, if (i == WidgetStyle.NEXT) 1 else -1, WidgetStyle.contentColor(color))
-        }
-        playIcon(c, g.play, playing, WidgetStyle.contentColor(play))
-        return out
+    /** Abgerundetes Cover für die Boxen. */
+    fun square(cover: Bitmap?): Bitmap = bitmap(d, d).also { picture(Canvas(it), Box(0f, 0f, d, d), cover, d * 0.16f) }
+
+    /** Glanz über der Platte: steht still, während sie sich dreht. */
+    fun shine(): Bitmap = bitmap(d, d).also {
+        val m = d / 2
+        for (dir in listOf(1f, -1f)) Canvas(it).drawCircle(m, m, m, fill(-1).apply {
+            shader = LinearGradient(m, m, m + dir * d * 0.36f, m - dir * d * 0.36f, 0, 0x38FFFFFF, Shader.TileMode.CLAMP)
+        })
+    }
+
+    /** Vor (1) und Zurück (-1): unter dem Kreis voll, nach außen ins Durchsichtige, etwas dünner als die Lücke zwischen den Systemen. */
+    fun fade(dir: Int): Bitmap = bitmap(160f, d).also {
+        val color = style.hex[if (dir > 0) WidgetStyle.NEXT else WidgetStyle.PREV]
+        val from = if (dir > 0) 0f else 160f
+        val thin = d * GAP * 0.84f
+        Canvas(it).drawRect(0f, d / 2 - thin, 160f, d / 2 + thin, fill(color).apply {
+            shader = LinearGradient(from + dir * 64f, 0f, from + dir * 160f, 0f, color, alpha(color, 0), Shader.TileMode.CLAMP)
+        })
+    }
+
+    /** Runder Start/Stopp-Knopf, 70 % der Platte; das Bild ist so hoch wie sie. */
+    fun play(playing: Boolean): Bitmap = bitmap(d * 0.7f, d).also {
+        val c = Canvas(it)
+        c.translate(0f, d * 0.15f)
+        val m = d * 0.35f
+        val u = d * 0.008f
+        val r = m - 3 * u
+        val color = style.hex[WidgetStyle.PLAY]
+        val b = Box(m - r, m - r, m + r, m + r)
+        for (i in 1..3) c.drawCircle(m, m, r + i * u, fill(0x22000000))
+        c.drawCircle(m, m, r, glossy(color, b))
+        c.drawCircle(m, m, r - u, stroke(0x55FFFFFF, 1.5f * u))
+        playIcon(c, b, playing, WidgetStyle.contentColor(color))
+    }
+
+    /** Symbol für Vor (1) und Zurück (-1) auf dem Farbverlauf. */
+    fun skipOnFade(dir: Int): Bitmap = bitmap(d * 0.26f, d).also {
+        val c = Canvas(it)
+        val size = d * GAP * 1.05f
+        skip(c, d * 0.13f + d * 0.008f, d / 2 + d * 0.008f, size, dir, 0x88000000.toInt())
+        skip(c, d * 0.13f, d / 2, size, dir, WidgetStyle.contentColor(style.hex[if (dir > 0) WidgetStyle.NEXT else WidgetStyle.PREV]))
+    }
+
+    /** Symbol in einer Box: Vor (1), Zurück (-1) oder Start/Stopp (0). */
+    fun boxIcon(dir: Int, playing: Boolean): Bitmap = bitmap(d / 2, d / 2).also {
+        val b = Box(0f, 0f, d / 2, d / 2)
+        val color = WidgetStyle.contentColor(style.hex[if (dir > 0) WidgetStyle.NEXT else if (dir < 0) WidgetStyle.PREV else WidgetStyle.PLAY])
+        if (dir == 0) playIcon(Canvas(it), b, playing, color) else skip(Canvas(it), b.cx, b.cy, b.w * 0.5f, dir, color)
     }
 
     private fun playIcon(c: Canvas, b: Box, playing: Boolean, color: Int) {

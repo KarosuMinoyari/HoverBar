@@ -1,3 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Der Streifen hat 6 gleiche Abschnitte: um einen verschoben sieht es wieder gleich aus -->
 <translate xmlns:android="http://schemas.android.com/apk/res/android" android:duration="14000" android:interpolator="@android:anim/linear_interpolator"
-    android:fromXDelta="-100%" android:toXDelta="0" />
+    android:fromXDelta="-16.66667%" android:toXDelta="0" />
