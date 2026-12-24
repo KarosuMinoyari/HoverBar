@@ -31,6 +31,16 @@ data class Library(
     val byId: Map<String, Song> = songs.associateBy { it.id }
 }
 
+/** Suche in der eigenen Bibliothek: jedes Wort muss in Titel oder Künstler vorkommen (Groß-/Kleinschreibung egal). */
+fun searchSongs(songs: List<Song>, query: String): List<Song> {
+    val words = query.lowercase().split(' ', '-').filter { it.isNotBlank() }
+    if (words.isEmpty()) return emptyList()
+    return songs.filter { s ->
+        val hay = (s.title + " " + s.artist).lowercase()
+        words.all { it in hay }
+    }
+}
+
 /** Liest die Bibliotheksdatei, die HoverBar (PC) in den Cloud-Ordner schreibt, und ordnet die Dateien den Songs zu. */
 object LibraryLoader {
     const val FILE_NAME = "HoverBar-Bibliothek.json"

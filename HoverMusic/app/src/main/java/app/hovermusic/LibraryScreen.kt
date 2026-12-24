@@ -114,7 +114,7 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
         androidx.compose.material3.OutlinedTextField(
             value = query, onValueChange = { query = it }, singleLine = true,
-            placeholder = { Text("Song auf YouTube suchen oder Link einfügen") },
+            placeholder = { Text("In der Bibliothek suchen, Enter: YouTube / Link einfügen") },
             shape = RoundedCornerShape(26.dp),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
@@ -123,7 +123,7 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
                 if (Downloader.youtubeUrl(query) != null) { Downloader.download(context, query, toast = true); query = "" }
                 else Downloader.search(context, query)
             }),
-            trailingIcon = { if (results != null) TextButton(onClick = { Downloader.results.value = null; query = "" }) { Text("✕") } },
+            trailingIcon = { if (results != null || query.isNotEmpty()) TextButton(onClick = { Downloader.results.value = null; query = "" }) { Text("✕") } },
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -161,6 +161,18 @@ fun LibraryScreen(vm: MusicViewModel, onOpenNow: () -> Unit, onSettings: () -> U
             } else if (lib == null) {
                 if (!loading && error == null) Text("Keine Bibliothek geladen.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else when {
+                query.isNotBlank() && Downloader.youtubeUrl(query) == null -> {
+                    // Suche in der eigenen Bibliothek; Enter im Feld sucht stattdessen auf YouTube
+                    val found = remember(lib, query) { searchSongs(lib.songs, query) }
+                    Column(Modifier.fillMaxSize()) {
+                        TextButton(onClick = { focus.clearFocus(); Downloader.search(context, query) }, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Text("„${query.trim()}“ auf YouTube suchen ›")
+                        }
+                        Box(Modifier.weight(1f)) {
+                            SongList(vm, "${found.size} Treffer in der Bibliothek", found, currentId, favorites, emptyText = "Nichts in der Bibliothek gefunden.")
+                        }
+                    }
+                }
                 tab == 4 -> DeviceTab(vm, currentId, favorites)
                 tab == 2 && openPlaylist == null -> PlaylistList(vm, lib, onOpen = { openPlaylist = it })
                 tab == 2 -> {
