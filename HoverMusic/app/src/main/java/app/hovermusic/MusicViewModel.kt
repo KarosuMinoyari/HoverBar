@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.AndroidViewModel
@@ -277,7 +278,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (!local && renamed) rename(s.id, title, artist)
                 publish()
-                if (renamed && cuts == null) updateQueue(s.id)
+                if (cuts != null) {  // auch in der laufenden Liste gilt sofort der neue Schnitt
+                    replaceInQueue(mediaItem(s.copy(title = title.trim(), artist = artist.trim(), cuts = cuts))) { true }
+                    Toast.makeText(ctx, "Schnitt gespeichert", Toast.LENGTH_SHORT).show()
+                } else if (renamed) updateQueue(s.id)
                 if (!local && renamed) withContext(Dispatchers.IO) {  // gleich in die Cloud; klappt es nicht, holt refresh() es nach und meldet Fehler
                     runCatching { pushNames(ctx, Uri.parse(prefs.treeUri), folderId ?: return@runCatching) }
                 }
@@ -290,11 +294,15 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Neuer Name auch in Benachrichtigung und Widget; die Wiedergabe läuft weiter. */
     private fun updateQueue(id: String) {
-        val c = controller ?: return
         val item = songById(id)?.takeIf { it.uri != null }?.let { mediaItem(it) } ?: return
         fun cuts(m: MediaItem) = m.mediaMetadata.extras?.getString("cuts").orEmpty()
         // andere Datei (Schnitt inzwischen fertig) würde den laufenden Song neu starten: dann bleibt der alte Eintrag
-        for (i in 0 until c.mediaItemCount) c.getMediaItemAt(i).let { if (it.mediaId == id && cuts(it) == cuts(item)) c.replaceMediaItem(i, item) }
+        replaceInQueue(item) { cuts(it) == cuts(item) }
+    }
+
+    private fun replaceInQueue(item: MediaItem, which: (MediaItem) -> Boolean) {
+        val c = controller ?: return
+        for (i in 0 until c.mediaItemCount) c.getMediaItemAt(i).let { if (it.mediaId == item.mediaId && which(it)) c.replaceMediaItem(i, item) }
     }
 
     /** Songs in eine Playlist legen; gibt es sie noch nicht, entsteht sie (am PC beim nächsten Öffnen, wie dort). */

@@ -29,4 +29,59 @@ class CutsTest {
         org.junit.Assert.assertNull(Cuts.mp3(data, "0-99999"))
         org.junit.Assert.assertNull(Cuts.mp3(ByteArray(500), "0-10"))
     }
+
+    @Test fun schnittAendern() {
+        assertEquals("1000-2500;8000-9000", Cuts.change("8000-9000;1000-2000", 1000L..2000L, 1000L..2500L))
+        assertEquals("8000-9000", Cuts.change("8000-9000;1000-2000", 1000L..2000L, null))
+        assertEquals("", Cuts.change("1000-2000", 1000L..2000L, null))
+        val parts = listOf(1000L..2000L, 5000L..6000L)
+        assertEquals(1500L, Cuts.at(parts, 500))
+        assertEquals(5500L, Cuts.at(parts, 1500))
+        assertEquals(6000L, Cuts.at(parts, 9999))
+    }
+
+    @Test fun schnittfenster() {
+        val m = CutModel("", 60000)
+        m.resize(60400)
+        assertEquals(60400L, m.to)
+        assertEquals(false, m.tryOut(CutModel.Trial.Remove))  // ganzer Song ausgewählt
+        m.cursor = 10000; m.setHere(false)
+        m.cursor = 20000; m.setHere(true)
+        m.nudge(-10); m.nudge(-10)
+        assertEquals(19980L, m.to)
+        assertEquals("Ende −0:00.020 verschoben", m.note)
+        assertEquals(true, m.tryOut(CutModel.Trial.Remove))
+        assertEquals("", m.cuts)  // erst zur Probe
+        assertEquals(listOf(5000L..10000L, 19980L..24980L), m.trialParts())
+        m.apply()
+        assertEquals("10000-19980", m.cuts)
+        assertEquals(0L..60400L, m.from..m.to)
+        m.tap(15000)
+        assertEquals(10000L..19980L, m.cut)
+        assertEquals(listOf(15000L..60400L), m.listen())  // im Schnitt: das Weggeschnittene ist zu hören
+        m.pick(true); m.nudge(1000)
+        m.tryOut(CutModel.Trial.Remove); m.apply()
+        assertEquals("10000-20980", m.cuts)
+        m.undo()
+        assertEquals("10000-19980", m.cuts)
+        assertEquals(20980L, m.to)
+        m.deleteCut()
+        assertEquals("", m.cuts)
+        while (m.canUndo) m.undo()
+        assertEquals("", m.cuts)
+        assertEquals(false, m.changed)
+    }
+
+    @Test fun zoomBleibtImSong() {
+        val m = CutModel("", 60000)
+        m.zoom(4f, 0.5f)
+        assertEquals(15000.0, m.span, 0.01)
+        assertEquals(22500.0, m.start, 0.01)
+        m.show(99999.0)
+        assertEquals(45000.0, m.start, 0.01)
+        m.zoom(0.01f, 0f)
+        assertEquals(0.0, m.start, 0.01)
+        assertEquals(false, m.zoomed)
+        CutModel("", 0).apply { nudge(10); zoom(2f, 0.5f); setHere(true) }  // Länge noch unbekannt
+    }
 }

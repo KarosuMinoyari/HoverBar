@@ -19,7 +19,10 @@ data class Song(
     val pcPlays: Int = 0,
     val phonePlays: Int = 0,  // Wiedergaben am Handy, wie der PC sie kennt (nach einer Neuinstallation)
     val cuts: String = "",  // Schnitte vom Handy (siehe Cuts), die der PC noch nicht übernommen hat
-)
+) {
+    /** PC-Songs schneidet HoverBar, und das geht nur bei MP3. */
+    val canCut get() = uri != null && (id.startsWith("yt:") || file.endsWith(".mp3", ignoreCase = true))
+}
 
 data class Playlist(val name: String, val songIds: List<String>)
 

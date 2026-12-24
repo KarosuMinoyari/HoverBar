@@ -28,6 +28,20 @@ object Cuts {
 
     fun removeSelection(cuts: String, from: Long, to: Long) = step(cuts, listOf(from..to))
     fun keepSelection(cuts: String, from: Long, to: Long, length: Long) = step(cuts, listOf(0L..from, to..length))
+    /** Schnitt [old] durch [new] ersetzen; null = löschen. Jeder Schnitt wird dabei ein eigener Schritt. */
+    fun change(cuts: String, old: LongRange, new: LongRange?): String =
+        (removed(cuts).filter { it != old } + listOfNotNull(new)).filter { it.last > it.first }.sortedBy { it.first }.joinToString(";") { "${it.first}-${it.last}" }
+
+    /** Stelle in der Datei, wenn die Stücke [parts] nacheinander laufen und davon [ms] gespielt sind. */
+    fun at(parts: List<LongRange>, ms: Long): Long {
+        var rest = ms
+        for (p in parts) {
+            if (rest <= p.last - p.first) return p.first + rest
+            rest -= p.last - p.first
+        }
+        return parts.lastOrNull()?.last ?: 0
+    }
+
     fun undo(cuts: String) = cuts.substringBeforeLast(';', "")
 
     /** Was zwischen [from] und [to] übrig bleibt: die Stücke, die nacheinander zu hören sind. */
