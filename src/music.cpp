@@ -447,7 +447,12 @@ static DWORD WINAPI WaveThread(LPVOID p) {
     res->peaks.assign(job->buckets, 0.f);
     IMFSourceReader* rd = nullptr;
     IMFMediaType* pcm = nullptr;
-    if (SUCCEEDED(MFCreateSourceReaderFromURL(job->file.c_str(), nullptr, &rd))) {
+    // aus dem Speicher lesen: die Datei bleibt frei, man kann schon schneiden, während die Welle noch lädt
+    std::vector<BYTE> file;
+    IStream* mem = ReadAll(job->file, file) ? SHCreateMemStream(file.data(), (UINT)file.size()) : nullptr;
+    std::vector<BYTE>().swap(file);
+    IMFByteStream* bytes = nullptr;
+    if (mem && SUCCEEDED(MFCreateMFByteStreamOnStream(mem, &bytes)) && SUCCEEDED(MFCreateSourceReaderFromByteStream(bytes, nullptr, &rd))) {
         rd->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
         rd->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE);
         MFCreateMediaType(&pcm);
@@ -503,6 +508,8 @@ static DWORD WINAPI WaveThread(LPVOID p) {
         if (pcm) pcm->Release();
         rd->Release();
     }
+    if (bytes) bytes->Release();
+    if (mem) mem->Release();
     MFShutdown();
     CoUninitialize();
     if (!PostMessageW(g_notify, WM_APP_MUSIC, MUSIC_WAVE, (LPARAM)res)) delete res;
@@ -1572,6 +1579,15 @@ void Player_SetEq(bool on, const int* db8) {
     if (!st.playing) Player_Toggle();
 }
 
+// Dateien einer Wiedergabeliste freigeben; ohne Close hält Windows sie manchmal noch lange offen (dann klappt Schneiden nicht)
+static void CloseSources(const wmp::MediaPlaybackList& list) {
+    if (!list) return;
+    try {
+        for (auto item : list.Items()) item.Source().Close();
+    } catch (...) {
+    }
+}
+
 // Probehören eines Ausschnitts (from..to Sekunden)
 void Player_Preview(const std::wstring& id, double from, double to, bool full) {
     try {
@@ -1587,12 +1603,14 @@ void Player_Preview(const std::wstring& id, double from, double to, bool full) {
         winrt::Windows::Foundation::TimeSpan st((long long)(std::max(0.0, from) * 1e7));
         winrt::Windows::Foundation::TimeSpan len((long long)(std::max(0.5, to - from) * 1e7));
         wmp::MediaPlaybackItem item(src, st, len);
+        auto before = g_list;
         g_list = wmp::MediaPlaybackList();
         g_list.Items().Append(item);
         g_listIds.assign(1, id);
         g_listEq = false;
         g_player.IsLoopingEnabled(false);  // Probehören nie wiederholen
         g_player.Source(g_list);
+        CloseSources(before);
         g_player.Play();
     } catch (...) {
     }
@@ -1642,6 +1660,7 @@ void Player_Stop() {
     } catch (...) {
     }
     g_player = nullptr;
+    CloseSources(g_list);
     g_list = nullptr;
     g_listIds.clear();
 }

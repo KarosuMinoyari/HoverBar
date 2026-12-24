@@ -39,10 +39,10 @@ int main() {
     CHECK(find(orig.substr(10, 20)) && gone.size() == 2 && gone[0].second == 10 && gone[1].first == 30);
     CHECK(!find("abcXYZ"));
     CHECK(find("abcfghklmnopqrstuvwxyz0123456789") && gone.size() == 2 && gone[1] == std::make_pair(size_t(8), size_t(10)));  // nur 3 Blöcke zwischen zwei Schnitten
-    auto o = CutsInOriginal({{10, 20}, {50, 60}}, {{5, 12}, {35, 45}});  // jetzige Zeiten: Nähte bei 10 und 40
-    CHECK(o.size() == 2 && o[0] == std::make_pair(5.0, 22.0) && o[1] == std::make_pair(45.0, 65.0));
-    o = CutsInOriginal({{10, 20}}, {{0, 10}, {30, 40}});  // Ende bzw. Anfang genau auf der Naht
-    CHECK(o.size() == 2 && o[0] == std::make_pair(0.0, 20.0) && o[1] == std::make_pair(40.0, 50.0));
+    auto inOrig = CutsInOriginal({{10, 20}, {50, 60}}, {{5, 12}, {35, 45}});  // jetzige Zeiten: Nähte bei 10 und 40
+    CHECK(inOrig.size() == 2 && inOrig[0] == std::make_pair(5.0, 22.0) && inOrig[1] == std::make_pair(45.0, 65.0));
+    inOrig = CutsInOriginal({{10, 20}}, {{0, 10}, {30, 40}});  // Ende bzw. Anfang genau auf der Naht
+    CHECK(inOrig.size() == 2 && inOrig[0] == std::make_pair(0.0, 20.0) && inOrig[1] == std::make_pair(40.0, 50.0));
     const unsigned char hdr[4] = {0xFF, 0xFA, 0xB2, 0x40};  // MPEG1, 192 kbit/s, mit Füllbyte und Prüfsumme
     auto info = InfoFrame(hdr, 627, 258, 1000);
     CHECK(info.size() == 626 && info[1] == 0xFB && info[2] == 0xB0 && std::string(info.begin() + 36, info.begin() + 40) == "Xing");
