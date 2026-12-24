@@ -42,7 +42,7 @@ data class WidgetStyle(
         const val NEXT = 1
         const val PREV = 2
         const val INK = 3
-        const val BACK = 4  // 0 = durchsichtig
+        const val BACK = 4  // nur zu sehen, wenn [filled]
         val defaultHex = listOf(0xFF8E6CFF, 0xFFE0558F, 0xFF4C8DFF, 0xFFF5F5F8, 0xFF14141C).map { it.toInt() }
 
         /** „#4C8DFF“ oder „4c8dff“; null, wenn es keine Farbe ist. */

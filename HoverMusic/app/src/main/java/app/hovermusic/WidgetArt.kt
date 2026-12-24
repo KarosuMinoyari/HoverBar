@@ -80,8 +80,7 @@ class WidgetArt(private val g: WidgetGeo, private val style: WidgetStyle) {
     fun base(cover: Bitmap?, still: Boolean): Bitmap {
         val out = bitmap(g.w, g.h)
         val c = Canvas(out)
-        val bg = style.hex[WidgetStyle.BACK]
-        if (bg != 0) c.round(Box(0f, 0f, g.w, g.h), 22 * g.dp, fill(bg))
+        if (style.filled) c.round(Box(0f, 0f, g.w, g.h), 22 * g.dp, fill(style.hex[WidgetStyle.BACK]))
         if (g.vinyl) {
             val cy = g.play.cy
             val s = g.line

@@ -152,7 +152,7 @@ Eigene App im Ordner `HoverMusic/` (Kotlin, Jetpack Compose, Media3), mit eigene
 - **Widgets:** drei zur Auswahl in der Widget-Liste des Startbildschirms.
   - **HoverMusic Schallplatte:** drehende Platte mit dem Cover, dahinter zwei Notensysteme mit Schlussstrich, großer Start/Stopp-Kreis, links und rechts davon Zurück und Vor als Farbverläufe zwischen den beiden Systemen, darunter Songname und Artist. Wandernde Noten lassen sich ausschalten.
   - **HoverMusic Boxen:** Cover und große Knöpfe in abgerundeten Boxen, darunter Songname und Artist.
-  - Bei beiden sind alle Farben per Hexcode einstellbar, der Hintergrund auch durchsichtig. Bewegt wird nur, solange Musik läuft.
+  - Bei beiden sind alle Farben per Hexcode einstellbar, der Hintergrund lässt sich ausschalten. Bewegt wird nur, solange Musik läuft.
   - **HoverMusic (schlicht):** Cover (öffnet die App), Titel und Zurück/Play/Weiter. Beim Ablegen wählbar: Farbe, Größe von Schrift und Knöpfen, gefüllt oder schwebend, Fortschrittsleiste (aus, weil sie jede Sekunde aktualisiert). Läuft nichts, öffnen die Knöpfe die App.
 - **Update:** Einstellungen → *App* → *Nach Updates suchen* lädt die neueste Version (ohne Vorabversionen), prüft die SHA-256 und öffnet den Android-Installer.
 - **Installieren:** APK aus dem Release auf dem Handy öffnen und „Installation aus dieser Quelle“ erlauben (die App ist nicht im Play Store). Voraussetzung: Android 8 oder neuer.

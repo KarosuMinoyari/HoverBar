@@ -133,11 +133,10 @@ private fun Art(style: WidgetStyle, vinyl: Boolean, valid: (Boolean) -> Unit, ch
         }
         AndroidView({ FrameLayout(it) }, Modifier.fillMaxSize()) { it.removeAllViews(); it.addView(views.apply(ctx, it)) }
     }
-    val texts = remember { style.hex.map { if (it == 0) "" else "#%06X".format(it and 0xFFFFFF) }.toMutableStateList() }
-    // leer ist nur beim Hintergrund erlaubt (durchsichtig)
-    fun color(i: Int) = if (i == WidgetStyle.BACK && texts[i].isBlank()) 0 else WidgetStyle.parseHex(texts[i])
+    val texts = remember { style.hex.map { "#%06X".format(it and 0xFFFFFF) }.toMutableStateList() }
+    fun color(i: Int) = WidgetStyle.parseHex(texts[i])
     Text("Farben als Hexcode, zum Beispiel #4C8DFF")
-    listOf("Start/Stopp", "Vor", "Zurück", if (vinyl) "Linien, Noten und Schrift" else "Schrift", "Hintergrund (leer = durchsichtig)").forEachIndexed { i, name ->
+    listOf("Start/Stopp", "Vor", "Zurück", if (vinyl) "Linien, Noten und Schrift" else "Schrift", "Hintergrund").forEachIndexed { i, name ->
         OutlinedTextField(
             value = texts[i],
             onValueChange = { t ->
@@ -148,6 +147,10 @@ private fun Art(style: WidgetStyle, vinyl: Boolean, valid: (Boolean) -> Unit, ch
             modifier = Modifier.fillMaxWidth(), label = { Text(name) }, singleLine = true, isError = color(i) == null,
             trailingIcon = { Box(Modifier.size(28.dp).clip(CircleShape).background(Color(color(i) ?: 0)).border(1.dp, Color.Gray, CircleShape)) },
         )
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Hintergrund anzeigen", Modifier.weight(1f))
+        Switch(style.filled, { change(style.copy(filled = it)) })
     }
     if (vinyl) Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
