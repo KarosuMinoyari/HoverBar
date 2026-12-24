@@ -20,11 +20,11 @@ data class Box(val l: Float, val t: Float, val r: Float, val b: Float) {
 
 /** Wo im Widget was liegt, in Pixeln. [dp] = Pixel pro dp. */
 class WidgetGeo(val w: Float, val h: Float, val dp: Float, val vinyl: Boolean) {
-    private val pad = 8 * dp
-    val text = Box(pad, h - pad - max(24 * dp, h * 0.2f), w - pad, h - pad)
-    private val top = Box(pad, pad, w - pad, text.t - 6 * dp)
-    // Boxen: das Cover gibt in schmalen Widgets nach, damit jeder Knopf mindestens 44 dp breit bleibt
-    private val d = min(top.h, if (vinyl) top.w * 0.4f else min(top.w * 0.42f, top.w - (3 * 8 + 3.4f * 44) * dp))
+    private val pad = min(8 * dp, h * 0.07f)
+    val text = Box(pad, h - pad - max(min(24 * dp, h * 0.28f), h * 0.2f), w - pad, h - pad)
+    private val top = Box(pad, pad, w - pad, text.t - pad * 0.75f)
+    // Das Cover gibt in schmalen Widgets nach: neben dem Kreis bleiben je 36 dp, Boxen sind ab 250 dp Breite mindestens 44 dp breit
+    private val d = minOf(top.h, top.w * 0.46f, if (vinyl) (top.w - 74 * dp) / 1.7f else top.w - 3 * 8 * dp - 3.4f * min(44 * dp, top.w * 0.188f))
     val cover = Box(pad, top.cy - d / 2, pad + d, top.cy + d / 2)
     val play: Box
     val prev: Box

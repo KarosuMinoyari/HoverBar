@@ -13,9 +13,11 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
+import android.os.Build
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import android.util.SizeF
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -23,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import java.io.File
 import java.util.concurrent.Executors
 
 /** Einstellungen eines einzelnen Widgets. */
@@ -107,9 +110,9 @@ object Widgets {
 
     fun idle(ctx: Context) = publish(ctx, load(ctx).copy(playing = false, active = false))
 
-    fun redraw(ctx: Context) {
+    fun redraw(ctx: Context, done: () -> Unit = {}) {
         val app = ctx.applicationContext
-        if (ids(app).isEmpty()) return
+        if (ids(app).isEmpty()) return done()
         io.execute {
             val s = load(app)
             val cover = cover(app, s.cover)
@@ -118,14 +121,25 @@ object Widgets {
                 val style = WidgetStyle.load(app, id)
                 val vinyl = vinyl(app, id)
                 manager.updateAppWidget(id, if (vinyl == null) views(app, style, s, cover, layoutFor(manager, id)) else {
-                    // shortcut: nur die aktuelle Ausrichtung; dreht sich der Startbildschirm mit, passt es erst nach dem nächsten Neuzeichnen
                     val o = manager.getAppWidgetOptions(id)
+                    // Ab Android 12 nennt der Startbildschirm alle Größen (hoch und quer) und nimmt selbst die passende
+                    @Suppress("DEPRECATION")
+                    val sizes = if (Build.VERSION.SDK_INT < 31) null else o.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+                        ?.filter { it.width >= 1 && it.height >= 1 }?.distinct()?.take(16)
+                    if (!sizes.isNullOrEmpty()) {
+                        manager.updateAppWidget(id, RemoteViews(sizes.associateWith {
+                            artViews(app, style, s, cover, vinyl, it.width.toInt(), it.height.toInt(), sizes.size)
+                        }))
+                        continue
+                    }
+                    // shortcut: vor Android 12 nur die aktuelle Ausrichtung; nach dem Drehen passt es erst nach dem nächsten Neuzeichnen
                     val land = app.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                     val w = o.getInt(if (land) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
                     val h = o.getInt(if (land) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
                     artViews(app, style, s, cover, vinyl, if (w > 0) w else 320, if (h > 0) h else 170)
                 })
             }
+            done()
         }
     }
 
@@ -143,7 +157,11 @@ object Widgets {
     @Synchronized
     fun cover(ctx: Context, uri: String): Bitmap? {
         if (uri == coverKey) return coverBitmap
-        val bmp = runCatching {
+        // Das letzte Cover liegt auch als Datei: ohne laufende App soll das Widget beim Skalieren nicht auf die Cloud warten
+        val prefs = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
+        val file = File(ctx.cacheDir, "widget_cover.png")
+        val saved = if (prefs.getString("coverFile", null) == uri) runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull() else null
+        val bmp = saved ?: runCatching {
             val u = Uri.parse(uri)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -156,6 +174,11 @@ object Widgets {
             Canvas(out).drawRoundRect(0f, 0f, side.toFloat(), side.toFloat(), side * 0.16f, side * 0.16f, paint)
             out
         }.getOrNull()
+        if (saved == null && bmp != null) runCatching {
+            prefs.edit().remove("coverFile").commit()  // bricht das Schreiben ab, gilt die Datei nicht
+            file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            prefs.edit().putString("coverFile", uri).apply()
+        }
         coverKey = uri
         coverBitmap = bmp
         return bmp
@@ -184,12 +207,13 @@ object Widgets {
         ctx, name.hashCode(), Intent(ctx, WidgetProvider::class.java).setAction("app.hovermusic.widget.$name"), PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /** Schallplatte oder Boxen in der Größe [wDp] x [hDp]; auch für die Vorschau beim Anpassen. */
-    fun artViews(ctx: Context, style: WidgetStyle, s: NowState, cover: Bitmap?, vinyl: Boolean, wDp: Int, hDp: Int): RemoteViews {
+    /** Schallplatte oder Boxen in der Größe [wDp] x [hDp]; auch für die Vorschau beim Anpassen. [sizes]: so viele Größen gehen zusammen ans System. */
+    fun artViews(ctx: Context, style: WidgetStyle, s: NowState, cover: Bitmap?, vinyl: Boolean, wDp: Int, hDp: Int, sizes: Int = 1): RemoteViews {
         val screen = ctx.resources.displayMetrics
         val real = WidgetGeo(wDp * screen.density, hDp * screen.density, screen.density, vinyl)
         // Android lehnt Widgets ab, deren Bilder zusammen mehr als 1,5 Bildschirme groß sind: sehr große gröber zeichnen
-        val scale = minOf(1f, kotlin.math.sqrt(0.3f * screen.widthPixels * screen.heightPixels / (real.w * real.h)))
+        val used = 2 * real.w * real.h + if (vinyl) 2 * real.notes.w * real.notes.h + real.cover.w * real.cover.h else 0f
+        val scale = minOf(1f, kotlin.math.sqrt(1.2f * screen.widthPixels * screen.heightPixels / sizes / used))
         val art = WidgetArt(WidgetGeo(real.w * scale, real.h * scale, real.dp * scale, vinyl), style)
         val travel = vinyl && style.notes && s.playing
 
@@ -218,7 +242,7 @@ object Widgets {
         v.setTextViewText(R.id.w_artist, s.artist)
         for (view in listOf(R.id.w_title, R.id.w_artist)) {
             v.setTextColor(view, ink)
-            v.setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_PX, minOf(real.text.h * 0.5f, 18 * real.dp))
+            v.setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_PX, minOf(real.text.h * 0.5f, real.text.w * 0.07f, 18 * real.dp))
         }
         v.setInt(R.id.w_divider, "setBackgroundColor", ink)
         val shown = if (s.artist.isEmpty()) View.GONE else View.VISIBLE
@@ -285,11 +309,17 @@ class VinylWidget : WidgetProvider()
 class BoxWidget : WidgetProvider()
 
 open class WidgetProvider : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) = Widgets.redraw(context)
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) = redraw(context)
 
     // Größe geändert: passendes Layout wählen
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: android.os.Bundle) =
-        Widgets.redraw(context)
+        redraw(context)
+
+    /** Hält die App wach, bis fertig gezeichnet ist; sonst kann Android sie vorher anhalten und das Widget bleibt in der alten Größe. */
+    private fun redraw(context: Context) {
+        val pending = goAsync()
+        Widgets.redraw(context) { pending?.finish() }
+    }
 
     override fun onReceive(context: Context, intent: Intent) {
         val command = intent.action?.removePrefix("app.hovermusic.widget.")

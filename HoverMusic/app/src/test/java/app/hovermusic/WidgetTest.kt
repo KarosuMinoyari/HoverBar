@@ -18,14 +18,15 @@ class WidgetTest {
     }
 
     @Test fun aufteilung() {
-        for (vinyl in listOf(true, false)) for (w in listOf(250f, 320f, 360f, 700f)) for (h in listOf(100f, 110f, 180f, 260f, 500f)) {
+        for (vinyl in listOf(true, false)) for (w in listOf(180f, 215f, 250f, 320f, 360f, 700f)) for (h in listOf(70f, 100f, 110f, 180f, 260f, 500f)) {
             val g = WidgetGeo(w, h, 1f, vinyl)
             val name = "$vinyl $w x $h"
             for (b in listOf(g.cover, g.play, g.prev, g.next, g.text)) {
                 assertTrue(name, b.l >= 0 && b.t >= 0 && b.r <= w && b.b <= h)
-                assertTrue(name, b.w >= 36 && b.h >= 24)
+                assertTrue(name, b.w > 0 && b.h > 0)
             }
-            if (!vinyl) for (b in listOf(g.play, g.prev, g.next)) assertTrue(name, b.w > 43.9f && b.h > 43.9f)
+            for (b in listOf(g.prev, g.next)) assertTrue(name, b.w > 29.9f && b.h > 29.9f)
+            if (!vinyl && w >= 250 && h >= 100) for (b in listOf(g.play, g.prev, g.next)) assertTrue(name, b.w > 43.9f && b.h > 43.9f)
             for (b in listOf(g.play, g.prev, g.next)) assertTrue(name, b.l >= g.cover.r && b.b <= g.text.t)
             if (vinyl) {
                 assertTrue(name, g.prev.r <= g.play.l && g.next.l >= g.play.r)
