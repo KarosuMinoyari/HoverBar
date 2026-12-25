@@ -6323,6 +6323,13 @@ static void ApplyWidth() {
     g.curX = g.xShown;
 }
 
+static void StartReload() {  // weiter in T_RELOAD
+    g.reload = 1;
+    g.reloadTick = g.reloadStable = 0;
+    g.reloadSnap = 0;
+    SetTimer(g.hwnd, T_RELOAD, 100, nullptr);
+}
+
 static void OpenBar(POINT pt) {
     const bool onDesktop = IsDesktopWindow(GetForegroundWindow());  // bevor die Leiste selbst vorne ist
     HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
@@ -6367,6 +6374,7 @@ static void OpenBar(POINT pt) {
     Music_Init(g.hwnd);
     LoadFavRecent();
     Music_ImportEdits();
+    if (g.syncOn && Music_HasNewFiles()) StartReload();  // neue Songs vom Handy ohne Klick auf ⟳ einsortieren
     BuildMusic();
     Player_SetVolume(VolumeGain(g.volume));
     g.pst = Player_State();
@@ -8782,10 +8790,7 @@ static void Activate(int hitIdx, bool right) {
         break;
     case HT::MReload:  // Songs vom Handy (oder von Hand hineinkopierte) und Handy-Änderungen übernehmen, sobald alles da ist
         if (g.reload == 1) break;
-        g.reload = 1;
-        g.reloadTick = g.reloadStable = 0;
-        g.reloadSnap = 0;
-        SetTimer(g.hwnd, T_RELOAD, 100, nullptr);
+        StartReload();
         Render();
         break;
     case HT::MSort:

@@ -113,6 +113,7 @@ object LibraryLoader {
         // Dateien vom Handy, die der PC noch nicht übernommen hat, älteste zuerst; holt er eine gerade ab, fehlt sie eben
         fun pending(base: String): String = kids.filter { !it.isDir && Edits.stamp(it.name, base, "txt") > 0 }.sortedBy { it.name }
             .mapNotNull { runCatching { read(it) }.getOrNull() }.joinToString("")
+        hideFromOtherApps(ctx, tree, baseId, kids)
         val text = read(json)
             ?: throw IllegalStateException("Die Bibliotheksdatei konnte nicht gelesen werden.")
         val files = kids.filter { !it.isDir && !it.partial }.associate { it.name to DocumentsContract.buildDocumentUriUsingTree(tree, it.docId) }
@@ -142,6 +143,14 @@ object LibraryLoader {
             playlists = Edits.withAdded(library.playlists, Edits.parsePlaylists(pending(Edits.PLAYLISTS))),
         )
         return Loaded(library, text, baseId, Edits.stamp(json.name, Edits.LIBRARY, "json"))
+    }
+
+    /** Liegt der Ordner auf dem Handy selbst, zeigen sonst alle Medien-Apps die Songs. MEGA überträgt Dateien mit Punkt am Anfang nicht. */
+    private fun hideFromOtherApps(ctx: Context, tree: Uri, folderId: String, kids: List<Child>) {
+        val prefs = Prefs(ctx)
+        if (tree.authority != "com.android.externalstorage.documents" || prefs.hiddenFolder == folderId) return
+        if (kids.none { it.name == ".nomedia" }) runCatching { Edits.create(ctx, tree, folderId, "application/octet-stream", ".nomedia") }.onFailure { return }
+        prefs.hiddenFolder = folderId  // nur einmal, falls der Anbieter die Datei nicht auflistet
     }
 
     /** Unterordner, in denen laut Bibliothek Songs, Cover oder Songtexte liegen. */

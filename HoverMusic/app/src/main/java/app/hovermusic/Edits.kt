@@ -144,7 +144,7 @@ object Edits {
         LibraryLoader.children(ctx.contentResolver, tree, parent).firstOrNull { it.name == name }
             ?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.docId) }
 
-    private fun create(ctx: Context, tree: Uri, parent: String, mime: String, name: String): Uri =
+    internal fun create(ctx: Context, tree: Uri, parent: String, mime: String, name: String): Uri =
         DocumentsContract.createDocument(ctx.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, parent), mime, name)
             ?: error("Konnte $name nicht anlegen")
 

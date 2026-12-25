@@ -58,6 +58,11 @@ class Prefs(ctx: Context) {
     fun written(id: String): String? = sp.getString("written_$id", null)
     fun setWritten(id: String, v: String) { sp.edit().putString("written_$id", v).apply() }
 
+    /** Ordner, in dem schon eine .nomedia liegt. */
+    var hiddenFolder: String?
+        get() = sp.getString("hidden_folder", null)
+        set(v) { sp.edit().putString("hidden_folder", v).apply() }
+
     /** Zuletzt geschickter Stand (SongData.list), damit nur Neues in die Cloud geht. */
     var sentPlays: String?
         get() = sp.getString("sent_plays", null)

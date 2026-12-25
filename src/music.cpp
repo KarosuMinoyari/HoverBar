@@ -2467,6 +2467,22 @@ static void RepairSilentSongs() {
 }
 
 // Vom Handy kommen "<Künstler> - <Titel> [yt <id>].m4a" (Cover gleich benannt in Cover\\); andere Dateien werden genauso aufgenommen.
+bool Music_HasNewFiles() {
+    std::wstring dir = Music_Folder();
+    bool found = false;
+    for (const wchar_t* pattern : {L"*.mp3", L"*.m4a"}) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((dir + L"\\" + pattern).c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            std::wstring file = dir + L"\\" + fd.cFileName;
+            found |= std::none_of(g_songs.begin(), g_songs.end(), [&](const Song& s) { return _wcsicmp(s.file.c_str(), file.c_str()) == 0; });
+        } while (!found && FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    return found;
+}
+
 int Music_ImportFolder() {
     std::wstring dir = Music_Folder();
     int added = 0;
