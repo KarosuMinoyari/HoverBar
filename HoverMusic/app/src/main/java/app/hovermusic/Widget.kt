@@ -19,6 +19,7 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import java.io.File
@@ -72,6 +73,9 @@ data class NowState(
 )
 
 object Widgets {
+    /** Steht in den Widget-Einstellungen für die Schallplatte über dem Sperrbildschirm. */
+    const val LOCK = -1
+
     private val io = Executors.newSingleThreadExecutor()  // Cover aus der Cloud können dauern
     private var coverKey = ""
     private var coverBitmap: Bitmap? = null
@@ -86,6 +90,7 @@ object Widgets {
 
     /** Schallplatte (true), Boxen (false) oder das schlichte Widget (null). */
     fun vinyl(ctx: Context, id: Int): Boolean? {
+        if (id == LOCK) return true
         val name = AppWidgetManager.getInstance(ctx).getAppWidgetInfo(id)?.provider?.className
         return art.entries.firstOrNull { it.key.name == name }?.value
     }
@@ -98,6 +103,12 @@ object Widgets {
             p.getString("title", "") ?: "", p.getString("artist", "") ?: "", p.getString("cover", "") ?: "",
             p.getBoolean("playing", false), p.getInt("pos", 0),
         )
+    }
+
+    /** Was der Player gerade geladen hat; null = nichts. */
+    fun now(p: Player, progress: Int = 0): NowState? = p.currentMediaItem?.mediaMetadata?.let { m ->
+        NowState(m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), m.artworkUri?.toString().orEmpty(),
+            p.playWhenReady && p.playbackState != Player.STATE_ENDED, progress)
     }
 
     /** Vom Wiedergabedienst bei jedem Wechsel (Song, Play/Pause, Dienst beendet). */
@@ -144,19 +155,13 @@ object Widgets {
         val prefs = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
         val file = File(ctx.cacheDir, "widget_cover.png")
         val saved = if (prefs.getString("coverFile", null) == uri) runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull() else null
-        val bmp = saved ?: runCatching {
-            val u = Uri.parse(uri)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            ctx.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            val o = BitmapFactory.Options().apply { inSampleSize = maxOf(1, minOf(bounds.outWidth, bounds.outHeight) / 240) }
-            val src = ctx.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, o) } ?: return@runCatching null
-            val side = minOf(src.width, src.height)
-            val square = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+        val bmp = saved ?: square(ctx, uri, 240)?.let { square ->
+            val side = square.width
             val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(square, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
             Canvas(out).drawRoundRect(0f, 0f, side.toFloat(), side.toFloat(), side * 0.16f, side * 0.16f, paint)
             out
-        }.getOrNull()
+        }
         if (saved == null && bmp != null) runCatching {
             prefs.edit().remove("coverFile").commit()  // bricht das Schreiben ab, gilt die Datei nicht
             file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -166,6 +171,17 @@ object Widgets {
         coverBitmap = bmp
         return bmp
     }
+
+    /** Mitte des Covers als Quadrat, verkleinert auf etwa [about] Pixel (nie darunter, wenn das Bild größer ist). */
+    fun square(ctx: Context, uri: String, about: Int): Bitmap? = runCatching {
+        val u = Uri.parse(uri)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val o = BitmapFactory.Options().apply { inSampleSize = maxOf(1, minOf(bounds.outWidth, bounds.outHeight) / about) }
+        val src = ctx.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, o) } ?: return@runCatching null
+        val side = minOf(src.width, src.height)
+        Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+    }.getOrNull()
 
     /** Hoch genug, dass Titel und Knöpfe als Gruppe zusammenbleiben können? */
     private fun layoutFor(manager: AppWidgetManager, id: Int) =
@@ -191,11 +207,12 @@ object Widgets {
         ctx, name.hashCode(), Intent(ctx, WidgetProvider::class.java).setAction("app.hovermusic.widget.$name"), PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /** Schallplatte oder Boxen; die Größe regelt das Layout selbst. Auch für die Vorschau beim Anpassen. */
-    fun artViews(ctx: Context, style: WidgetStyle, s: NowState, cover: Bitmap?, vinyl: Boolean): RemoteViews {
-        val screen = ctx.resources.displayMetrics
-        // Android lehnt Widgets ab, deren Bilder zusammen mehr als 1,5 Bildschirme groß sind; so bleibt es unter 0,8
-        val art = WidgetArt(minOf(480f, minOf(screen.widthPixels, screen.heightPixels) * 0.42f), style)
+    // Android lehnt Widgets ab, deren Bilder zusammen mehr als 1,5 Bildschirme groß sind; so bleibt es unter 0,8
+    private fun widgetPixels(ctx: Context) = ctx.resources.displayMetrics.let { minOf(480f, minOf(it.widthPixels, it.heightPixels) * 0.42f) }
+
+    /** Schallplatte oder Boxen; die Größe regelt das Layout selbst, [pixels] nur die Schärfe. Auch für Vorschau und Sperrbildschirm. */
+    fun artViews(ctx: Context, style: WidgetStyle, s: NowState, cover: Bitmap?, vinyl: Boolean, pixels: Float = widgetPixels(ctx)): RemoteViews {
+        val art = WidgetArt(pixels, style)
         val v = RemoteViews(ctx.packageName, if (!vinyl) R.layout.widget_boxes else if (s.playing) R.layout.widget_vinyl_playing else R.layout.widget_vinyl)
         fun show(view: Int, on: Boolean) = v.setViewVisibility(view, if (on) View.VISIBLE else View.GONE)
         fun tint(view: Int, i: Int) = v.setInt(view, "setColorFilter", style.hex[i])

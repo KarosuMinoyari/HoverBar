@@ -67,9 +67,9 @@ class WidgetConfigActivity : ComponentActivity() {
                         Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Text("Widget anpassen", fontSize = 24.sp)
+                        Text(if (id == Widgets.LOCK) "Sperrbildschirm anpassen" else "Widget anpassen", fontSize = 24.sp)
                         if (vinyl == null) Classic(style) { style = it } else Art(style, vinyl, { ok = it }) { style = it }
-                        Text("Breite und Höhe änderst du auf dem Startbildschirm: Widget lange drücken und an den Rändern ziehen. Geht das bei dir nicht, nimm in der Widget-Auswahl „klein“ oder „groß“.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (id != Widgets.LOCK) Text("Breite und Höhe änderst du auf dem Startbildschirm: Widget lange drücken und an den Rändern ziehen. Geht das bei dir nicht, nimm in der Widget-Auswahl „klein“ oder „groß“.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(
                             onClick = {
                                 style.save(this@WidgetConfigActivity, id)
@@ -153,7 +153,7 @@ private fun Art(style: WidgetStyle, vinyl: Boolean, valid: (Boolean) -> Unit, ch
     if (vinyl) Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Noten wandern durch die Linien")
-            Text("Bewegt sich nur, solange Musik läuft und der Startbildschirm zu sehen ist.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Bewegt sich nur, solange Musik läuft und die Schallplatte zu sehen ist.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(style.notes, { change(style.copy(notes = it)) })
     }

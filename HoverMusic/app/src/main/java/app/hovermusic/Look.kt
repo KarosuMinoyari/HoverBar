@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.content.Intent
@@ -198,6 +200,8 @@ fun SettingsScreen(vm: MusicViewModel, onClose: () -> Unit, onPickFolder: () -> 
         Toggle("Cover als Hintergrund bei „Läuft gerade“", look.coverBackdrop) { vm.setLook(look.copy(coverBackdrop = it)) }
         Toggle("Album-Cover bei den Vorschlägen", look.suggestCovers) { vm.setLook(look.copy(suggestCovers = it)) }
 
+        LockSettings()
+
         Head("App")
         Text("Version ${Updater.installed(ctx)}")
         val updateText by Updater.status.collectAsState()
@@ -225,6 +229,36 @@ fun SettingsScreen(vm: MusicViewModel, onClose: () -> Unit, onPickFolder: () -> 
         )
         Spacer(Modifier.height(32.dp))
     }
+}
+
+@Composable
+private fun LockSettings() {
+    val ctx = LocalContext.current
+    val prefs = remember { Prefs(ctx) }
+    var on by remember { mutableStateOf(prefs.lockView) }
+    var allowed by remember { mutableStateOf(LockSetup.allowed(ctx)) }
+    LifecycleResumeEffect(Unit) {  // zurück aus den Android-Einstellungen: neu prüfen
+        allowed = LockSetup.allowed(ctx)
+        onPauseOrDispose { }
+    }
+    Head("Sperrbildschirm")
+    Toggle("Schallplatte zeigen, solange Musik läuft", on) {
+        on = it
+        prefs.lockView = it
+        if (it && !allowed) LockSetup.openOverlay(ctx)
+    }
+    if (!on) return
+    val hint = MaterialTheme.colorScheme.onSurfaceVariant
+    Text("Sie erscheint, wenn du den Bildschirm aus- und wieder einschaltest. Zum Entsperren nach oben wischen oder unten auf „Entsperren“ tippen.", fontSize = 14.sp, color = hint)
+    if (!allowed) {
+        Text("Es fehlt noch die Berechtigung „Über anderen Apps einblenden“ für HoverMusic.", Modifier.padding(top = 8.dp), fontSize = 14.sp)
+        TextButton(onClick = { LockSetup.openOverlay(ctx) }) { Text("Berechtigung öffnen") }
+    }
+    if (LockSetup.xiaomi) {
+        Text("Bei Xiaomi zusätzlich nötig: unter „Andere Berechtigungen“ sowohl „Auf Sperrbildschirm anzeigen“ als auch das Öffnen von Pop-up-Fenstern im Hintergrund erlauben.", Modifier.padding(top = 8.dp), fontSize = 14.sp, color = hint)
+        TextButton(onClick = { LockSetup.openXiaomi(ctx) }) { Text("Xiaomi-Berechtigungen öffnen") }
+    }
+    TextButton(onClick = { LockSetup.openStyle(ctx) }) { Text("Farben und Noten anpassen") }
 }
 
 @Composable

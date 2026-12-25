@@ -37,7 +37,7 @@ Eine Leiste am rechten Bildschirmrand für Windows: Maus an den Rand halten (ode
 - Läuft-gerade-Ansicht mit wischbarem Cover und Songtext (auch von lrclib.net), Equalizer und LRC-Editor wie am PC
 - YouTube-Suche mit Cover und Hörprobe, Laden (auch per Link, über „Teilen“ oder eine Schnelleinstellungs-Kachel), Songvorschläge (auch passend zu einer Playlist), Spotify-Playlist übernehmen
 - Bearbeiten, Schneiden, Löschen, neue Playlists und Songs zu Playlists; Änderungen gehen an den PC
-- Anpassbares Widget, Farben, Hintergrund, Schrift, Farbe des App-Symbols
+- Anpassbares Widget, Schallplatte über dem Sperrbildschirm, Farben, Hintergrund, Schrift, Farbe des App-Symbols
 - Update direkt in der App
 
 ## Herunterladen
@@ -154,6 +154,7 @@ Eigene App im Ordner `HoverMusic/` (Kotlin, Jetpack Compose, Media3), mit eigene
   - **HoverMusic Boxen:** Cover und große Knöpfe in abgerundeten Boxen, darunter Songname und Artist.
   - Bei beiden sind alle Farben per Hexcode einstellbar, der Hintergrund lässt sich ausschalten. Bewegt wird nur, solange Musik läuft.
   - **HoverMusic (schlicht):** Cover (öffnet die App), Titel und Zurück/Play/Weiter. Beim Ablegen wählbar: Farbe, Größe von Schrift und Knöpfen, gefüllt oder schwebend, Fortschrittsleiste (aus, weil sie jede Sekunde aktualisiert). Läuft nichts, spielen die Knöpfe die letzte Warteschlange weiter; ohne eine öffnen sie die App. Schallplatte und Boxen gibt es in der Widget-Auswahl in drei Anfangsgrößen (klein, normal, groß), falls der Startbildschirm kein Skalieren anbietet.
+- **Sperrbildschirm:** Einstellungen → *Sperrbildschirm*: Läuft Musik, liegt nach dem Einschalten des Bildschirms die Schallplatte mit Uhr, Start/Stopp, Vor und Zurück über dem Sperrbildschirm; nach oben wischen oder „Entsperren“ führt zum normalen Entsperren. Von Haus aus aus. Braucht „Über anderen Apps einblenden“, bei Xiaomi zusätzlich „Auf Sperrbildschirm anzeigen“ und Pop-up-Fenster im Hintergrund.
 - **Update:** Einstellungen → *App* → *Nach Updates suchen* lädt die neueste Version (ohne Vorabversionen), prüft die SHA-256 und öffnet den Android-Installer.
 - **Installieren:** APK aus dem Release auf dem Handy öffnen und „Installation aus dieser Quelle“ erlauben (die App ist nicht im Play Store). Voraussetzung: Android 8 oder neuer.
 - **Bauen:** JDK 17 und Android SDK (Plattform 34), dann in `HoverMusic/`: `gradlew assembleDebug` bzw. `gradlew test`. Für signierte Releases liegt eine `keystore.properties` (nicht im Repo) neben dem Projekt; `tools\release-hovermusic.ps1` baut und veröffentlicht.

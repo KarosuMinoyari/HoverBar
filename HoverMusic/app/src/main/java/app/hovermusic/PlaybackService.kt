@@ -1,6 +1,9 @@
 package app.hovermusic
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -55,6 +58,7 @@ class PlaybackService : MediaSessionService() {
                 if (events.contains(Player.EVENT_TIMELINE_CHANGED)) LastQueue.save(applicationContext, p) { Widgets.redraw(applicationContext) }
             }
         })
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
         publishWidget(player)  // frisch gestartet: ein altes „läuft“ im Widget zurücksetzen
         // Schnitte: entfernte Bereiche beim Abspielen überspringen (die Datei bleibt unverändert)
         handler.post(object : Runnable {
@@ -69,6 +73,15 @@ class PlaybackService : MediaSessionService() {
                 handler.postDelayed(this, 100)
             }
         })
+    }
+
+    /** Schon beim Ausschalten starten, damit die Schallplatte beim Einschalten bereits da ist. */
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!Prefs(context).lockView || session?.player?.let { Widgets.now(it) }?.playing != true) return
+            // fehlt die Berechtigung, verwirft Android den Start ohne Fehler
+            startActivity(Intent(context, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -97,14 +110,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun publishWidget(p: Player) {
-        val m = p.currentMediaItem?.mediaMetadata
-        if (m == null) {  // nichts geladen: letzten Titel stehen lassen
+        val now = Widgets.now(p, permille(p))
+        if (now == null) {  // nichts geladen: letzten Titel stehen lassen
             Widgets.idle(this)
             return
         }
         LastQueue.savePosition(this, p)
-        val playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED
-        Widgets.publish(this, NowState(m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), m.artworkUri?.toString().orEmpty(), playing, permille(p)))
+        Widgets.publish(this, now)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -116,6 +128,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        unregisterReceiver(screenOff)
         Widgets.idle(this)
         session?.run {
             if (player.mediaItemCount > 0) LastQueue.savePosition(this@PlaybackService, player)

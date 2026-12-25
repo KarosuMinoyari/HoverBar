@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- Nur für die Schallplatte über dem Sperrbildschirm: erlaubt den Start der Ansicht aus dem Hintergrund -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- Update aus der App heraus: Android fragt trotzdem vor jeder Installation -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -197,6 +199,16 @@
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
         </activity>
+
+        <!-- Schallplatte über dem Sperrbildschirm -->
+        <activity
+            android:name=".LockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.HoverMusic" />
 
         <service
             android:name=".PlaybackService"

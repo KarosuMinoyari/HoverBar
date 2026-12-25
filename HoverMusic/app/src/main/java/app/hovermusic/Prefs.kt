@@ -36,6 +36,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("suggest_to_playlist", true)
         set(v) { sp.edit().putBoolean("suggest_to_playlist", v).apply() }
 
+    /** Schallplatte über dem Sperrbildschirm zeigen, solange Musik läuft. */
+    var lockView: Boolean
+        get() = sp.getBoolean("lock_view", false)
+        set(v) { sp.edit().putBoolean("lock_view", v).apply() }
+
     /** "Alle Songs": 0 Titel, 1 meistgespielt, 2 neueste zuerst. */
     var sortMode: Int
         get() = sp.getInt("sort_mode", if (sp.getBoolean("sort_plays", false)) 1 else 0)
