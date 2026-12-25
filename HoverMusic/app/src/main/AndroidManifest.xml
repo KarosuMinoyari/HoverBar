@@ -168,6 +168,30 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_boxes" />
         </receiver>
+        <receiver android:name=".VinylSmallWidget" android:exported="false" android:label="HoverMusic Schallplatte (klein)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_vinyl_small" />
+        </receiver>
+        <receiver android:name=".VinylLargeWidget" android:exported="false" android:label="HoverMusic Schallplatte (groß)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_vinyl_large" />
+        </receiver>
+        <receiver android:name=".BoxSmallWidget" android:exported="false" android:label="HoverMusic Boxen (klein)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_boxes_small" />
+        </receiver>
+        <receiver android:name=".BoxLargeWidget" android:exported="false" android:label="HoverMusic Boxen (groß)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info_boxes_large" />
+        </receiver>
         <activity android:name=".WidgetConfigActivity" android:exported="true" android:theme="@style/Theme.HoverMusic">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />

@@ -77,14 +77,18 @@ object Widgets {
     private var coverKey = ""
     private var coverBitmap: Bitmap? = null
 
-    private fun ids(ctx: Context): List<Int> = listOf(WidgetProvider::class.java, VinylWidget::class.java, BoxWidget::class.java)
+    private val art = mapOf(
+        VinylWidget::class.java to true, VinylSmallWidget::class.java to true, VinylLargeWidget::class.java to true,
+        BoxWidget::class.java to false, BoxSmallWidget::class.java to false, BoxLargeWidget::class.java to false,
+    )
+
+    private fun ids(ctx: Context): List<Int> = (art.keys + WidgetProvider::class.java)
         .flatMap { AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, it)).toList() }
 
     /** Schallplatte (true), Boxen (false) oder das schlichte Widget (null). */
-    fun vinyl(ctx: Context, id: Int): Boolean? = when (AppWidgetManager.getInstance(ctx).getAppWidgetInfo(id)?.provider?.className) {
-        VinylWidget::class.java.name -> true
-        BoxWidget::class.java.name -> false
-        else -> null
+    fun vinyl(ctx: Context, id: Int): Boolean? {
+        val name = AppWidgetManager.getInstance(ctx).getAppWidgetInfo(id)?.provider?.className
+        return art.entries.firstOrNull { it.key.name == name }?.value
     }
 
     fun wantsProgress(ctx: Context) = ids(ctx).any { WidgetStyle.load(ctx, it).progress }
@@ -287,6 +291,11 @@ object Widgets {
 /** Eigene Klassen, damit jedes Aussehen einzeln in der Widget-Auswahl steht. */
 class VinylWidget : WidgetProvider()
 class BoxWidget : WidgetProvider()
+// Dieselben in anderer Anfangsgröße: nicht jeder Startbildschirm lässt Widgets größer ziehen
+class VinylSmallWidget : WidgetProvider()
+class VinylLargeWidget : WidgetProvider()
+class BoxSmallWidget : WidgetProvider()
+class BoxLargeWidget : WidgetProvider()
 
 open class WidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) = redraw(context)

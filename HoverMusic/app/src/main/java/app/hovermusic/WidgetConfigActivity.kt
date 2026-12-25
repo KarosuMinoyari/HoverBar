@@ -69,7 +69,7 @@ class WidgetConfigActivity : ComponentActivity() {
                     ) {
                         Text("Widget anpassen", fontSize = 24.sp)
                         if (vinyl == null) Classic(style) { style = it } else Art(style, vinyl, { ok = it }) { style = it }
-                        Text("Breite und Höhe änderst du auf dem Startbildschirm: Widget lange drücken und an den Rändern ziehen.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Breite und Höhe änderst du auf dem Startbildschirm: Widget lange drücken und an den Rändern ziehen. Geht das bei dir nicht, nimm in der Widget-Auswahl „klein“ oder „groß“.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(
                             onClick = {
                                 style.save(this@WidgetConfigActivity, id)
