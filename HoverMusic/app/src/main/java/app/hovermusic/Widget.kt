@@ -19,7 +19,6 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import java.io.File
@@ -69,7 +68,7 @@ data class WidgetStyle(
 /** Was gerade läuft; zuletzt Bekanntes bleibt gespeichert, damit das Widget auch ohne laufenden Dienst etwas zeigt. */
 data class NowState(
     val title: String = "", val artist: String = "", val cover: String = "",
-    val playing: Boolean = false, val active: Boolean = false, val progress: Int = 0,
+    val playing: Boolean = false, val progress: Int = 0,
 )
 
 object Widgets {
@@ -97,7 +96,7 @@ object Widgets {
         val p = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
         return NowState(
             p.getString("title", "") ?: "", p.getString("artist", "") ?: "", p.getString("cover", "") ?: "",
-            p.getBoolean("playing", false), p.getBoolean("active", false), p.getInt("pos", 0),
+            p.getBoolean("playing", false), p.getInt("pos", 0),
         )
     }
 
@@ -105,11 +104,11 @@ object Widgets {
     fun publish(ctx: Context, s: NowState) {
         ctx.getSharedPreferences("widget", Context.MODE_PRIVATE).edit()
             .putString("title", s.title).putString("artist", s.artist).putString("cover", s.cover)
-            .putBoolean("playing", s.playing).putBoolean("active", s.active).putInt("pos", s.progress).apply()
+            .putBoolean("playing", s.playing).putInt("pos", s.progress).apply()
         redraw(ctx)
     }
 
-    fun idle(ctx: Context) = publish(ctx, load(ctx).copy(playing = false, active = false))
+    fun idle(ctx: Context) = publish(ctx, load(ctx).copy(playing = false))
 
     fun redraw(ctx: Context, done: () -> Unit = {}) {
         val app = ctx.applicationContext
@@ -187,6 +186,7 @@ object Widgets {
 
     private fun open(ctx: Context) = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 
+    // ohne gemerkte Warteschlange gibt es nichts zu steuern: dann öffnen die Knöpfe die App
     private fun command(ctx: Context, name: String) = PendingIntent.getBroadcast(
         ctx, name.hashCode(), Intent(ctx, WidgetProvider::class.java).setAction("app.hovermusic.widget.$name"), PendingIntent.FLAG_IMMUTABLE,
     )
@@ -241,7 +241,7 @@ object Widgets {
 
         v.setOnClickPendingIntent(R.id.w_root, open(ctx))
         for ((view, command) in listOf(R.id.w_prev to "prev", R.id.w_play to "toggle", R.id.w_next to "next"))
-            v.setOnClickPendingIntent(view, if (s.active) command(ctx, command) else open(ctx))
+            v.setOnClickPendingIntent(view, if (LastQueue.exists(ctx)) command(ctx, command) else open(ctx))
         return v
     }
 
@@ -278,8 +278,7 @@ object Widgets {
                 v.setInt(view, "setColorFilter", 0)
             }
             v.setViewPadding(view, pad, pad, pad, pad)
-            // ohne laufende Wiedergabe gibt es nichts zu steuern: dann öffnet der Knopf die App
-            v.setOnClickPendingIntent(view, if (!s.active) open else command(ctx, command))
+            v.setOnClickPendingIntent(view, if (LastQueue.exists(ctx)) command(ctx, command) else open)
         }
         v.setOnClickPendingIntent(R.id.w_cover, open)
         v.setViewVisibility(R.id.w_progress, if (style.progress) View.VISIBLE else View.GONE)
@@ -318,15 +317,12 @@ open class WidgetProvider : AppWidgetProvider() {
         val future = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
         future.addListener({
             val c = runCatching { future.get() }.getOrNull()
-            if (c != null) when (command) {
-                "prev" -> c.seekToPrevious()
-                "next" -> c.seekToNext()
-                "toggle" -> if (c.playWhenReady && c.playbackState != Player.STATE_ENDED) c.pause() else c.play()
-            }
+            val cold = c?.mediaItemCount == 0
+            if (c != null) LastQueue.command(app, c, command)
             Handler(Looper.getMainLooper()).postDelayed({  // dem Befehl Zeit geben, beim Dienst anzukommen
                 c?.release()
                 pending.finish()
-            }, 500)
+            }, if (cold) 3000 else 500)  // frisch gestartet: der Dienst muss erst selbst im Vordergrund laufen
         }, ContextCompat.getMainExecutor(app))
     }
 }

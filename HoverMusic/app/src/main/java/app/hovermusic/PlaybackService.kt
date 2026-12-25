@@ -52,6 +52,7 @@ class PlaybackService : MediaSessionService() {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
                         Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_PLAYBACK_STATE_CHANGED)) publishWidget(p)
+                if (events.contains(Player.EVENT_TIMELINE_CHANGED)) LastQueue.save(applicationContext, p) { Widgets.redraw(applicationContext) }
             }
         })
         publishWidget(player)  // frisch gestartet: ein altes „läuft“ im Widget zurücksetzen
@@ -97,12 +98,13 @@ class PlaybackService : MediaSessionService() {
 
     private fun publishWidget(p: Player) {
         val m = p.currentMediaItem?.mediaMetadata
-        if (m == null) {  // nichts geladen: letzten Titel stehen lassen, Knöpfe öffnen die App
+        if (m == null) {  // nichts geladen: letzten Titel stehen lassen
             Widgets.idle(this)
             return
         }
+        LastQueue.savePosition(this, p)
         val playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED
-        Widgets.publish(this, NowState(m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), m.artworkUri?.toString().orEmpty(), playing, true, permille(p)))
+        Widgets.publish(this, NowState(m.title?.toString().orEmpty(), m.artist?.toString().orEmpty(), m.artworkUri?.toString().orEmpty(), playing, permille(p)))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -116,6 +118,7 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacksAndMessages(null)
         Widgets.idle(this)
         session?.run {
+            if (player.mediaItemCount > 0) LastQueue.savePosition(this@PlaybackService, player)
             player.release()
             release()
         }

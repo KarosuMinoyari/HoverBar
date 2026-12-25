@@ -22,26 +22,36 @@
             <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:weightSum="10"
                 android:gravity="center_vertical">
                 <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="8" android:orientation="horizontal">
-                <FrameLayout android:id="@+id/w_prev" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-                    android:layout_marginStart="8dp" android:contentDescription="Zurück">
+                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                    android:layout_marginStart="8dp">
                     <ImageView android:id="@+id/w_prev_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_button" android:scaleType="fitXY" android:importantForAccessibility="no" />
                     <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_gloss" android:scaleType="fitXY" android:importantForAccessibility="no" />
                     <ImageView android:id="@+id/w_prev_icon" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no" />
                 </FrameLayout>
-                <FrameLayout android:id="@+id/w_play" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.4"
-                    android:layout_marginStart="8dp" android:contentDescription="Play oder Pause">
+                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.4"
+                    android:layout_marginStart="8dp">
                     <ImageView android:id="@+id/w_play_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_button" android:scaleType="fitXY" android:importantForAccessibility="no" />
                     <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_gloss" android:scaleType="fitXY" android:importantForAccessibility="no" />
                     <ImageView android:id="@+id/w_play_icon" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no" />
                 </FrameLayout>
-                <FrameLayout android:id="@+id/w_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-                    android:layout_marginStart="8dp" android:contentDescription="Weiter">
+                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                    android:layout_marginStart="8dp">
                     <ImageView android:id="@+id/w_next_back" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_button" android:scaleType="fitXY" android:importantForAccessibility="no" />
                     <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_gloss" android:scaleType="fitXY" android:importantForAccessibility="no" />
                     <ImageView android:id="@+id/w_next_icon" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no" />
                 </FrameLayout>
                 </LinearLayout>
             </LinearLayout>
+        </LinearLayout>
+        <!-- Tippflächen: Knopf samt Abstand davor, in voller Höhe, damit knapp daneben nicht die App aufgeht -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:layout_alignTop="@id/w_limit" android:layout_alignBottom="@id/w_limit" android:orientation="horizontal">
+            <ImageView android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:src="@drawable/widget_ratio_square" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+            <FrameLayout android:id="@+id/w_prev" android:layout_width="8dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:contentDescription="Zurück" />
+            <FrameLayout android:id="@+id/w_play" android:layout_width="8dp" android:layout_height="match_parent" android:layout_weight="1.4"
+                android:contentDescription="Play oder Pause" />
+            <FrameLayout android:id="@+id/w_next" android:layout_width="8dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:contentDescription="Weiter" />
         </LinearLayout>
     </RelativeLayout>
     <FrameLayout android:layout_width="match_parent" android:layout_height="30dp" android:layout_marginTop="6dp">
