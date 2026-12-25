@@ -492,6 +492,8 @@ private fun SongList(
     var menu by remember { mutableStateOf<String?>(null) }
     var choosing by remember { mutableStateOf<Song?>(null) }
     editing?.let { EditDialog(vm, it) { editing = null } }
+    var cutting by remember { mutableStateOf<Song?>(null) }
+    cutting?.let { EditDialog(vm, it, cutOnly = true) { cutting = null } }
     choosing?.let { ChoosePlaylistDialog(vm, it) { choosing = null } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
         item {
@@ -539,7 +541,8 @@ private fun SongList(
                                 enabled = s.id !in imported, onClick = { menu = null; onImport(s) },
                             )
                         } else {
-                            DropdownMenuItem(text = { Text("Bearbeiten / Schneiden …") }, onClick = { menu = null; editing = s })
+                            DropdownMenuItem(text = { Text("Bearbeiten …") }, onClick = { menu = null; editing = s })
+                            if (s.canCut) DropdownMenuItem(text = { Text("Schneiden …") }, onClick = { menu = null; vm.pause(); cutting = s })
                             DropdownMenuItem(text = { Text("Zu Playlist hinzufügen …") }, onClick = { menu = null; choosing = s })
                         }
                         DropdownMenuItem(

@@ -251,7 +251,7 @@ private fun NativeField(label: String, value: String, onChange: (String) -> Unit
 }
 
 @Composable
-fun EditDialog(vm: MusicViewModel, song: Song, onClose: () -> Unit) {
+fun EditDialog(vm: MusicViewModel, song: Song, cutOnly: Boolean = false, onClose: () -> Unit) {
     var title by remember(song.id) { mutableStateOf(song.title) }
     var artist by remember(song.id) { mutableStateOf(song.artist) }
     var cover by remember(song.id) { mutableStateOf<Uri?>(null) }
@@ -260,8 +260,20 @@ fun EditDialog(vm: MusicViewModel, song: Song, onClose: () -> Unit) {
     var found by remember(song.id) { mutableStateOf<List<String>>(emptyList()) }
     var searchText by remember(song.id) { mutableStateOf<String?>(null) }
     var cuts by remember(song.id) { mutableStateOf(song.cuts) }
-    var cutting by remember(song.id) { mutableStateOf(false) }
-    if (cutting) CutScreen(song, cuts, onDone = { cuts = it; cutting = false }, onCancel = { cutting = false })
+    var cutting by remember(song.id) { mutableStateOf(cutOnly) }
+    if (cutting) {
+        CutScreen(song, cuts, onDone = {
+            cutting = false
+            if (it != song.cuts && title.isNotBlank()) {  // gleich sichern, ohne zweites „Speichern“
+                vm.editSong(song, title, artist, cover, it)
+                onClose()
+            } else {
+                cuts = it
+                if (cutOnly) onClose()
+            }
+        }, onCancel = { cutting = false; if (cutOnly) onClose() })
+        return
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { cover = it }
     var confirmDelete by remember(song.id) { mutableStateOf(false) }
     if (confirmDelete) {
@@ -309,10 +321,9 @@ fun EditDialog(vm: MusicViewModel, song: Song, onClose: () -> Unit) {
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
                 TextButton(onClick = { confirmDelete = true }) { Text("Song löschen", color = Color(0xFFFF8080)) }
-                // PC-Songs schneidet HoverBar, und das geht nur bei MP3
-                if (song.uri != null && (song.id.startsWith("yt:") || song.file.endsWith(".mp3", ignoreCase = true))) {
+                if (song.canCut) {
                     Button(onClick = { vm.pause(); cutting = true }, modifier = Modifier.fillMaxWidth()) { Text("Audio schneiden") }
-                    if (cuts != song.cuts) Text("Schnitt wird mit „Speichern“ übernommen.", fontSize = 12.sp)
+                    if (cuts != song.cuts) Text("Schnitt wird mit „Speichern“ übernommen (Titel fehlt noch).", fontSize = 12.sp)
                     if (!song.id.startsWith("yt:")) Text("Am PC schneidet HoverBar die Datei beim nächsten Öffnen (dort rückgängig machbar).", fontSize = 12.sp)
                 }
             }
