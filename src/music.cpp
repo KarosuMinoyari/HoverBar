@@ -769,6 +769,7 @@ void Music_Delete(const std::wstring& id) {
         std::wstring dir = g_songs[i].file.substr(0, g_songs[i].file.find_last_of(L'\\'));
         DeleteFileW(LrcPath(g_songs[i].file).c_str());
         DeleteCoverCopies(dir, id, L"");
+        DeleteFileW((dir + L"\\HoverBar.json").c_str());
         RemoveDirectoryW(dir.c_str());
     }
     DropUndo(id);
@@ -2223,28 +2224,30 @@ static bool OrganizeSongs() {
 // <Song-Ordner>\HoverBar-Bibliothek.json: alle Songs (relativer Dateiname, Titel, Künstler, Länge, Cover), Playlists, Favoriten.
 // Nur Songs, die wirklich im Ordner liegen, werden aufgeführt. Cover werden nach <Song-Ordner>\Cover\ kopiert.
 // Song-Daten im Ordner des Songs, damit sie zwischen PC und Handy wandern (HoverMusic: SongData.kt).
-// Jedes Gerät schreibt nur seine eigene Datei: HoverBar.json (PC), HoverMusic.json (Handy). Wiedergaben werden
-// zusammengezählt, bei Titel und Künstler gewinnt die neuere Änderung ("changed", ms seit 1970, 0 = nie geändert).
+// Je Song gilt eine Datei, HoverBar.json; nur HoverBar schreibt sie. Das Handy schickt seinen Stand als HoverMusic-Stand.<Zeit>.json,
+// bis 2.4.0 als HoverMusic.json im Song-Ordner. Wiedergaben beider Geräte stehen getrennt darin ("plays", "phonePlays"), bei Titel und Künstler gewinnt die neuere Änderung ("changed", ms seit 1970, 0 = nie geändert).
 struct SongDataFile {
     std::wstring id, title, artist;
     long long changed = 0;
-    int plays = 0;
+    int plays = 0, phonePlays = 0;
     bool ok = false;
 };
-static SongDataFile ReadSongData(const std::wstring& path) {
+static SongDataFile ParseSongData(const std::string& j) {
     SongDataFile d;
-    std::vector<BYTE> raw;
-    if (!ReadAll(path, raw) || raw.empty() || raw.size() > 64 * 1024) return d;
-    std::string j(raw.begin(), raw.end());
-    if (j.compare(0, 3, "\xEF\xBB\xBF") == 0) j.erase(0, 3);
     d.id = JsonField(j, "id");
     d.title = JsonField(j, "title");
     d.artist = JsonField(j, "artist");
-    double ch = JsonNumber(j, "changed"), pl = JsonNumber(j, "plays");
+    double ch = JsonNumber(j, "changed"), pl = JsonNumber(j, "plays"), ph = JsonNumber(j, "phonePlays");
     d.changed = ch > 0 ? (long long)ch : 0;
     d.plays = pl > 0 && pl < 1e9 ? (int)pl : 0;
+    d.phonePlays = ph > 0 && ph < 1e9 ? (int)ph : 0;
     d.ok = !d.id.empty();
     return d;
+}
+static SongDataFile ReadSongData(const std::wstring& path) {
+    std::vector<BYTE> raw;
+    if (!ReadAll(path, raw) || raw.empty() || raw.size() > 64 * 1024) return {};
+    return ParseSongData(std::string(raw.begin(), raw.end()));
 }
 static long long NowMs() {
     FILETIME ft;
@@ -2256,60 +2259,64 @@ static long long NowMs() {
 }
 static std::wstring SongDataPath(const Song& s, const wchar_t* name) { return s.file.substr(0, s.file.find_last_of(L'\\')) + L"\\" + name; }
 
-// HoverBar.json des Songs schreiben, wenn sich etwas geändert hat (sonst lädt das Cloud-Programm jedes Mal hoch);
-// liefert den Zeitpunkt der letzten Namensänderung
-static long long WritePcSongData(const Song& s) {
+// HoverBar.json des Songs schreiben, wenn sich etwas geändert hat (sonst lädt das Cloud-Programm jedes Mal hoch).
+// phonePlays < 0: Wiedergaben vom Handy bleiben, wie sie in der Datei stehen. Liefert den Inhalt, ok = Datei stimmt.
+static SongDataFile WriteSongData(const Song& s, int phonePlays = -1) {
     std::wstring path = SongDataPath(s, L"HoverBar.json");
-    SongDataFile old = ReadSongData(path);
-    long long changed = old.ok ? old.changed : 0;
-    if (old.ok && (old.title != s.title || old.artist != s.artist)) changed = NowMs();
+    SongDataFile d = ReadSongData(path);
+    if (d.ok && (d.title != s.title || d.artist != s.artist)) d.changed = NowMs();
+    if (phonePlays >= 0) d.phonePlays = phonePlays;
+    else if (d.id != s.id) d.phonePlays = 0;
     std::string out = "{\n \"v\": 1,\n \"id\": \"" + JsonEsc(s.id) + "\",\n \"title\": \"" + JsonEsc(s.title) + "\",\n \"artist\": \"" +
-                      JsonEsc(s.artist) + "\",\n \"changed\": " + std::to_string(changed) + ",\n \"plays\": " + std::to_string(s.plays) + "\n}\n";
+                      JsonEsc(s.artist) + "\",\n \"changed\": " + std::to_string(d.changed) + ",\n \"plays\": " + std::to_string(s.plays) +
+                      ",\n \"phonePlays\": " + std::to_string(d.phonePlays) + "\n}\n";
     std::vector<BYTE> now;
-    if (ReadAll(path, now) && std::string(now.begin(), now.end()) == out) return changed;
-    WriteAtomic(path, out);
-    return changed;
+    d.ok = (ReadAll(path, now) && std::string(now.begin(), now.end()) == out) || WriteAtomic(path, out);
+    return d;
 }
 
-// HoverMusic-Stand.<Zeit>.json ({"data":[{"id":…,"title":…,"artist":…,"changed":…,"plays":…}]}): das Handy schickt alle Songs in einer
-// Datei; der neueste Stand kommt als HoverMusic.json in die Song-Ordner
-static void ImportPhonePlays() {
-    std::vector<std::wstring> files = StampedFiles(L"HoverMusic-Stand", L"json");
-    std::vector<BYTE> raw;
-    if (files.empty() || !ReadAll(files.back(), raw) || raw.size() > 8 * 1024 * 1024) return;
-    std::wstring dir = Music_Folder();
-    for (auto& o : JsonObjects(std::string(raw.begin(), raw.end()))) {
-        int i = Music_Find(JsonField(o, "id"));
-        if (i < 0 || !InSongFolder(g_songs[i].file, dir)) continue;
-        std::wstring path = SongDataPath(g_songs[i], L"HoverMusic.json");
-        std::vector<BYTE> now;
-        if (ReadAll(path, now) && std::string(now.begin(), now.end()) == o) continue;
-        if (!WriteAtomic(path, o)) return;  // beim nächsten Mal noch einmal
+// Stand vom Handy in HoverBar.json übernehmen: Wiedergaben immer, den Namen nur, wenn er neuer ist (dann renamed = true)
+static bool TakePhoneData(Song& s, const SongDataFile& ph, bool& renamed) {
+    if (ph.changed > ReadSongData(SongDataPath(s, L"HoverBar.json")).changed && !ph.title.empty() && (ph.title != s.title || ph.artist != s.artist)) {
+        s.title = Clean(ph.title);
+        s.artist = Clean(ph.artist);
+        WriteId3(s);  // wie bei Änderungen am PC: Titel auch in die Datei
+        renamed = true;
     }
-    for (auto& f : files) DeleteFileW(f.c_str());
+    return WriteSongData(s, ph.plays).ok;
 }
 
-// HoverMusic.json in den Song-Ordnern lesen: Wiedergaben am Handy merken, neuere Namen vom Handy übernehmen
+// Erst die HoverMusic.json aus den Song-Ordnern (HoverMusic bis 2.4.0), dann der neueste HoverMusic-Stand.<Zeit>.json
+// ({"data":[{"id":…,"title":…,"artist":…,"changed":…,"plays":…}]}). Gelöscht wird erst, wenn alles in HoverBar.json steht.
 static bool ImportPhoneSongData() {
     std::wstring dir = Music_Folder();
-    bool changed = false;
+    std::vector<std::wstring> done;
+    bool renamed = false;
     for (auto& s : g_songs) {
         if (!InSongFolder(s.file, dir)) continue;
-        SongDataFile ph = ReadSongData(SongDataPath(s, L"HoverMusic.json"));
-        if (!ph.ok || ph.id != s.id) {
-            s.phonePlays = 0;
-            continue;
-        }
-        s.phonePlays = ph.plays;
-        SongDataFile pc = ReadSongData(SongDataPath(s, L"HoverBar.json"));
-        if (ph.changed > (pc.ok ? pc.changed : 0) && !ph.title.empty() && (ph.title != s.title || ph.artist != s.artist)) {
-            s.title = Clean(ph.title);
-            s.artist = Clean(ph.artist);
-            WriteId3(s);  // wie bei Änderungen am PC: Titel auch in die Datei
-            changed = true;
-        }
+        std::wstring path = SongDataPath(s, L"HoverMusic.json");
+        SongDataFile ph = ReadSongData(path);
+        if (ph.ok && ph.id == s.id && TakePhoneData(s, ph, renamed)) done.push_back(path);
     }
-    return changed;
+    std::vector<std::wstring> files = StampedFiles(L"HoverMusic-Stand", L"json");
+    std::vector<BYTE> raw;
+    if (!files.empty() && ReadAll(files.back(), raw) && raw.size() <= 8 * 1024 * 1024) {
+        bool ok = true;
+        for (auto& o : JsonObjects(std::string(raw.begin(), raw.end()))) {
+            SongDataFile ph = ParseSongData(o);
+            int i = Music_Find(ph.id);
+            if (i >= 0 && InSongFolder(g_songs[i].file, dir) && !TakePhoneData(g_songs[i], ph, renamed)) ok = false;
+        }
+        if (ok) done.insert(done.end(), files.begin(), files.end());
+    }
+    for (auto& s : g_songs) {
+        SongDataFile d = InSongFolder(s.file, dir) ? ReadSongData(SongDataPath(s, L"HoverBar.json")) : SongDataFile();
+        s.phonePlays = d.id == s.id ? d.phonePlays : 0;
+    }
+    if (renamed) Music_Save();
+    else if (!done.empty()) Music_ExportLibrary();  // Wiedergaben vom Handy auch in die Bibliotheksdatei
+    for (auto& f : done) DeleteFileW(f.c_str());
+    return renamed;
 }
 
 bool Music_ExportLibrary() {
@@ -2344,12 +2351,10 @@ bool Music_ExportLibrary() {
             if (GetFileAttributesW(lf.c_str()) != INVALID_FILE_ATTRIBUTES)
                 lyrics = (own ? rel : DirectlyIn(lf, dir) ? std::wstring() : std::wstring(L"Songtexte/")) + BaseNameOf(lf);
         }
-        long long named = own ? WritePcSongData(s) : 0;
-        SongDataFile ph = own ? ReadSongData(SongDataPath(s, L"HoverMusic.json")) : SongDataFile();
-        int phonePlays = ph.ok && ph.id == s.id ? ph.plays : 0;
+        SongDataFile d = own ? WriteSongData(s) : SongDataFile();
         if (!songs.empty()) songs += ",\n";
         songs += "    {\"id\":\"" + JsonEsc(s.id) + "\",\"file\":\"" + JsonEsc(rel + BaseNameOf(s.file)) + "\",\"title\":\"" + JsonEsc(s.title) +
-                 "\",\"artist\":\"" + JsonEsc(s.artist) + "\",\"duration\":" + std::to_string(s.duration) + ",\"plays\":" + std::to_string(s.plays) + ",\"phonePlays\":" + std::to_string(phonePlays) + ",\"changed\":" + std::to_string(named) + ",\"cover\":\"" + JsonEsc(cover) +
+                 "\",\"artist\":\"" + JsonEsc(s.artist) + "\",\"duration\":" + std::to_string(s.duration) + ",\"plays\":" + std::to_string(s.plays) + ",\"phonePlays\":" + std::to_string(d.phonePlays) + ",\"changed\":" + std::to_string(d.changed) + ",\"cover\":\"" + JsonEsc(cover) +
                  "\",\"lyrics\":\"" + JsonEsc(lyrics) + "\",\"url\":\"" + JsonEsc(s.url) + "\"}";
         listed.push_back(s.id);
     }
@@ -2554,9 +2559,7 @@ static std::wstring CutsDoneFile() { return DataDir() + L"\\schnitte.txt"; }
 // Zeilen: Song-ID <Tab> Titel <Tab> Künstler <Tab> Cover ("Cover/Name" oder leer) [<Tab> Schnitte, siehe unten]. Die Datei kommt aus der Cloud, also prüfen.
 bool Music_ImportEdits() {
     if (!g_syncExport) return false;
-    ImportPhonePlays();
     bool songData = ImportPhoneSongData();
-    if (songData) Music_Save();
     bool playlists = ImportPhonePlaylists() || songData;
     std::wstring dir = Music_Folder();
     std::vector<std::wstring> files;

@@ -35,6 +35,8 @@ Nie direkt aus Claude starten (MSIX-Virtualisierung, siehe Memory). Die Shell vo
 - Cloud-Ordner (bei mir `D:\MEGA\HoverBar-Musik`): je Song ein Ordner mit Datei, Cover und `.lrc`; oben `HoverBar-Bibliothek.json` (für HoverMusic bis 2.4.0) und derselbe Inhalt als `HoverBar-Bibliothek.<ms>.json`.
 - Handy → PC über Dateien im Ordner: `HoverMusic-Aenderungen.<ms>.txt`, `HoverMusic-Playlists.<ms>.txt`, `HoverMusic-Stand.<ms>.json`, Uploads `"<Künstler> - <Titel> [yt <ID>].m4a"`.
 - MEGA-App (Android): speichert Dateien nur nach Namen zwischen (gleicher Name = alter Inhalt, auch aus einem anderen Ordner), kann vorhandene nicht überschreiben oder löschen, und Lesen während des Hochladens löst einen zweiten Upload aus. Deshalb Austausch nur über neue Namen mit Zeitstempel (`Edits.send`, `FileStamp`); aufräumen darf nur der PC.
+- Je Song-Ordner gibt es nur `HoverBar.json` (vom Nutzer so gewünscht, gilt bei Unterschieden); `HoverMusic.json` stammt von HoverMusic bis 2.4.0 und wird übernommen und gelöscht.
+- MEGA am PC lässt laut `.megaignore` (`-:.*`) Dateien mit Punkt am Anfang aus: die `.nomedia` im Musikordner kommt so nie in die Cloud.
 - PC- und Handy-Format müssen zusammenpassen: Änderungen daran immer in beiden Apps und zusammen releasen.
 
 ## Offen

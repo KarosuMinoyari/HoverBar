@@ -29,7 +29,7 @@ bool Music_ExportLibrary();                                // schreibt HoverBar-
 unsigned long long Music_FolderState(bool& busy);          // Prüfwert der Dateien im Song-Ordner; busy = das Cloud-Programm lädt noch
 int Music_ImportFolder();                                  // neue .mp3/.m4a im Song-Ordner aufnehmen (z. B. vom Handy); Anzahl
 bool Music_ImportEdits();                                  // Änderungen vom Handy (HoverMusic-Aenderungen.<Zeit>.txt) übernehmen; true, wenn etwas geändert wurde
-                                                           // liest auch HoverMusic-Stand.<Zeit>.json und die HoverMusic.json in den Song-Ordnern (Wiedergaben, Titel, Künstler)
+                                                           // liest auch HoverMusic-Stand.<Zeit>.json (Wiedergaben, Titel, Künstler)
 std::wstring Music_SyncInfo();                             // "27 Songs · Bibliothek 12:30"
 void Music_SyncSetup(HWND notify, const std::wstring& dir);  // Songs im Hintergrund in den Ordner verschieben (Ergebnis als MUSIC_SYNC)
 SyncStatus Music_SyncStatus();
@@ -70,7 +70,7 @@ struct Song {
     std::wstring id, file, title, artist, cover, url;
     int duration = 0;  // Sekunden
     int plays = 0;     // wie oft abgespielt (an diesem PC, mehr als 10 s)
-    int phonePlays = 0;  // dazu am Handy (aus HoverMusic.json im Song-Ordner, wird nicht gespeichert)
+    int phonePlays = 0;  // dazu am Handy (aus HoverBar.json im Song-Ordner, wird nicht gespeichert)
     int TotalPlays() const { return plays + phonePlays; }
     std::wstring playlist;  // nur beim Import: in diese Playlist legen (wird nicht gespeichert)
     bool repair = false;    // nur beim Neu-Laden eines unlesbaren Songs: die Datei ersetzen

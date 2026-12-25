@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 /**
  * Name und Wiedergaben eines Songs von einem Gerät. Das Handy schickt seine als HoverMusic-Stand.<Zeit>.json in den Cloud-Ordner,
- * HoverBar am PC legt sie als HoverMusic.json in die Song-Ordner und nennt den eigenen Stand in der Bibliotheksdatei.
+ * HoverBar am PC übernimmt sie in die HoverBar.json der Song-Ordner und nennt den eigenen Stand in der Bibliotheksdatei.
  * Bei Titel und Künstler gewinnt die neuere Änderung ([changed], ms seit 1970, 0 = nie geändert).
  */
 data class SongData(val id: String, val title: String, val artist: String, val changed: Long, val plays: Int) {
