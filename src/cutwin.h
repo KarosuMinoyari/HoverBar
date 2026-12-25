@@ -2,6 +2,8 @@
 // Klebt wie der Songtext-Editor links an der Leiste und klappt mit ihr ein und aus.
 #pragma once
 #include "lrcedit.h"  // gemeinsame Zeichenhilfen (Text, Fill) und Schriften
+#include "music.h"    // CutList, Player_State
+#include "parse.h"    // MergeCuts
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -10,19 +12,26 @@
 
 namespace cutwin {
 
-constexpr int kW = 760, kH = 514, kPad = 24, kHead = 56, kWaveTop = 84, kWaveBot = 250, kGap = 8;
-enum { ID_START = 201, ID_END, ID_PLAY, ID_SEAM, ID_ALL, ID_REMOVE, ID_KEEP, ID_UNDO, ID_CLOSE, ID_LISTEN, ID_SETA, ID_SETB };
+constexpr int kW = 760, kH = 556, kPad = 24, kHead = 56, kWaveTop = 84, kWaveBot = 250, kGap = 8;
+enum { ID_START = 201, ID_END, ID_PLAY, ID_SEAM, ID_ALL, ID_REMOVE, ID_KEEP, ID_UNDO, ID_CLOSE, ID_LISTEN, ID_SETA, ID_SETB, ID_CLEAR };
 
 struct Host {  // was HoverBar für das Fenster tut
     std::function<const std::vector<float>*()> wave;
     std::function<void(double, double)> preview;             // von..bis abspielen
     std::function<void()> toggle;                            // pausieren / weiter
-    std::function<bool(double, double, bool)> trim;          // true = nur die Auswahl behalten
-    std::function<bool(double, double, bool)> listen;        // so klänge der Schnitt, ohne zu schneiden
+    std::function<CutList()> cuts;                           // vorhandene Schnitte (Zeiten im Original)
+    std::function<bool(const CutList&)> apply;               // Datei mit diesen Schnitten neu schreiben
+    std::function<bool(const CutList&, double)> listen;      // so klänge es, ohne zu schneiden
+    std::function<void(bool)> view;                          // true = Original mit allen Schnitten zeigen
+    std::function<bool()> undo;                              // letzte Änderung an der Datei zurücknehmen
     std::function<void()> quiet;                             // Hörprobe stoppen
-    std::function<bool()> undo;
-    std::function<int()> undoCount;
     std::function<double()> length;
+};
+
+struct Selection {
+    double a, b;
+    int cut;
+    bool operator!=(const Selection& o) const { return a != o.a || b != o.b || cut != o.cut; }
 };
 
 struct State {
@@ -35,7 +44,10 @@ struct State {
     int sel = 1, drag = 0;  // Linie: 1 Anfang, 2 Ende
     double cursor = 0;      // zuletzt gehörte Stelle (bleibt beim Pausieren stehen)
     bool listening = false; // läuft das freie Probehören (ID_LISTEN)?
-    std::vector<std::pair<double, double>> history;  // frühere Auswahlen, für "Rückgängig"
+    std::vector<Selection> history;  // frühere Auswahlen, für "Rückgängig"
+    CutList cuts;                    // Schnitte der Datei
+    bool full = false;               // "Ganzer Song": Original mit allen Schnitten
+    int cut = -1;                    // ausgewählter Schnitt (a..b sind dann seine Grenzen), -1 = neue Auswahl
     int pending = 0;        // Schnitt erst zur Probe: 0 keiner, 1 wegschneiden, 2 behalten
     Theme th{};
     HFONT text = nullptr, big = nullptr, tiny = nullptr;
@@ -76,18 +88,43 @@ inline RECT Wheel(int which, int unit) {
 inline void Redraw(State& s) { InvalidateRect(s.wnd, nullptr, FALSE); }
 
 // Knöpfe passend zum Stand beschriften
-inline void SetPending(State& s, int pending) {
-    if (s.pending && !pending) s.host.quiet();
-    s.pending = pending;
-    SetWindowTextW(GetDlgItem(s.wnd, ID_REMOVE), pending ? L"Schnitt übernehmen" : L"Auswahl wegschneiden");
-    SetWindowTextW(GetDlgItem(s.wnd, ID_KEEP), pending ? L"Abbrechen" : L"Nur Auswahl behalten");
-    SetWindowTextW(GetDlgItem(s.wnd, ID_UNDO), pending ? L"▶ Nochmal" : L"Rückgängig");
+inline void Labels(State& s) {
+    SetWindowTextW(GetDlgItem(s.wnd, ID_REMOVE), s.pending ? L"Schnitt übernehmen" : s.cut >= 0 ? L"Schnitt ändern" : L"Auswahl wegschneiden");
+    SetWindowTextW(GetDlgItem(s.wnd, ID_KEEP), s.pending ? L"Abbrechen" : s.cut >= 0 ? L"Schnitt löschen" : L"Nur Auswahl behalten");
+    SetWindowTextW(GetDlgItem(s.wnd, ID_UNDO), s.pending ? L"▶ Nochmal" : L"Rückgängig");
     InvalidateRect(s.wnd, nullptr, FALSE);
     for (int id : {ID_REMOVE, ID_KEEP, ID_UNDO}) InvalidateRect(GetDlgItem(s.wnd, id), nullptr, FALSE);
 }
+inline void SetPending(State& s, int pending) {
+    if (s.pending && !pending) s.host.quiet();
+    s.pending = pending;
+    Labels(s);
+}
 // vor jeder Änderung der Auswahl aufheben, damit "Rückgängig" die letzte Aktion zurücknimmt
 inline void Remember(State& s) {
-    if (s.history.empty() || s.history.back() != std::make_pair(s.a, s.b)) s.history.push_back({s.a, s.b});
+    Selection now{s.a, s.b, s.cut};
+    if (s.history.empty() || s.history.back() != now) s.history.push_back(now);
+}
+// Schnitt k bearbeiten; -1 = wieder eine neue Auswahl
+inline void Select(State& s, int k) {
+    if (k == s.cut) return;
+    Remember(s);
+    s.cut = k;
+    s.a = k >= 0 ? s.cuts[k].first : 0;
+    s.b = k >= 0 ? s.cuts[k].second : s.len;
+    SetPending(s, 0);
+}
+// Schnittliste, wie sie nach "wegschneiden/ändern" (1) bzw. "behalten" (2) aussähe
+inline CutList Planned(const State& s, int pending) {
+    CutList c = s.cuts;
+    if (pending == 2) {
+        c.push_back({0, s.a});
+        c.push_back({s.b, s.len});
+    } else {
+        if (s.cut >= 0) c.erase(c.begin() + s.cut);
+        c.push_back({s.a, s.b});
+    }
+    return MergeCuts(c);
 }
 inline void Move(State& s, int which, double t) {
     if (s.pending) SetPending(s, 0);  // andere Auswahl: neu probehören
@@ -103,17 +140,29 @@ inline void Zoom(State& s, double factor, double around) {
     s.v1 = s.v0 + span;
     Redraw(s);
 }
-inline void Reset(State& s) {
-    SetPending(s, 0);
-    s.history.clear();  // nach einem Schnitt gelten die alten Zeiten nicht mehr: dann nimmt "Rückgängig" den Schnitt zurück
-    s.cursor = 0;
+// Stand der Datei neu übernehmen; Ausschnitt und Hörstelle bleiben
+inline void Reload(State& s) {
+    bool whole = s.v0 <= 0 && s.v1 >= s.len;  // alles sichtbar: auch bei neuer Länge alles zeigen
+    s.cuts = s.host.cuts();
+    s.cut = -1;
+    s.history.clear();
     s.listening = false;
     s.len = s.host.length();
     s.a = 0;
     s.b = s.len;
-    s.v0 = 0;
-    s.v1 = s.len;
-    Redraw(s);
+    if (whole || s.v1 > s.len || s.v1 <= s.v0) s.v0 = 0, s.v1 = s.len;
+    s.cursor = std::min(s.cursor, s.len);
+    ShowWindow(GetDlgItem(s.wnd, ID_CLEAR), s.full ? SW_SHOWNA : SW_HIDE);
+    SetPending(s, 0);
+}
+inline bool Apply(State& s, const CutList& cuts) {
+    if (!s.host.apply(cuts)) {
+        hb::Dialog(s.wnd, L"Schneiden", L"Schneiden hat nicht geklappt (fast nichts übrig, oder die Datei ist gesperrt).", {{L"OK", IDOK}}, 0, IDOK);
+        Reload(s);
+        return false;
+    }
+    Reload(s);
+    return true;
 }
 inline void Preview(State& s, double from, double to) {
     s.listening = false;
@@ -154,27 +203,45 @@ inline void Command(State& s, int id) {
     else if (id == ID_END) Preview(s, std::max(s.a, s.b - 5), s.b);
     else if (id == ID_PLAY) Preview(s, s.a, s.b);
     else if (id == ID_SEAM) Preview(s, s.b, s.b + 3);  // wie es nach dem Ende der Auswahl weitergeht
-    else if (id == ID_ALL) { s.v0 = 0; s.v1 = s.len; Redraw(s); }
-    else if (s.pending && id == ID_KEEP) SetPending(s, 0);  // Abbrechen
-    else if (s.pending && id == ID_UNDO) s.host.listen(s.a, s.b, s.pending == 2);
-    else if (s.pending && id == ID_REMOVE) {  // übernehmen
-        bool keep = s.pending == 2;
+    else if (id == ID_ALL) {  // zwischen jetziger Fassung und ganzem Song (Original) wechseln
         SetPending(s, 0);
-        if (s.host.trim(s.a, s.b, keep)) Reset(s);
-        else hb::Dialog(s.wnd, L"Schneiden", L"Schneiden hat nicht geklappt (Auswahl zu kurz oder zu lang?).", {{L"OK", IDOK}}, 0, IDOK);
+        s.full = !s.full;
+        s.host.view(s.full);
+        s.cursor = 0;
+        s.v1 = 0;  // alles zeigen
+        Reload(s);
+        SetWindowTextW(GetDlgItem(s.wnd, ID_ALL), s.full ? L"Zurück" : L"Ganzer Song");
+        InvalidateRect(GetDlgItem(s.wnd, ID_ALL), nullptr, FALSE);
+    }
+    else if (s.pending && id == ID_KEEP) SetPending(s, 0);  // Abbrechen
+    else if (s.pending && id == ID_UNDO) s.host.listen(Planned(s, s.pending), s.pending == 2 ? -1 : s.a);
+    else if (s.pending && id == ID_REMOVE) {  // übernehmen
+        CutList c = Planned(s, s.pending);
+        SetPending(s, 0);
+        Apply(s, c);
+    } else if (id == ID_KEEP && s.cut >= 0) {  // ausgewähltes Linienpaar löschen
+        CutList c = s.cuts;
+        c.erase(c.begin() + s.cut);
+        Apply(s, c);
     } else if (id == ID_REMOVE || id == ID_KEEP) {  // erst nur anhören
         if (s.a < 0.05 && s.b > s.len - 0.05) { MessageBeep(MB_ICONHAND); return; }
         int pending = id == ID_KEEP ? 2 : 1;
-        if (s.host.listen(s.a, s.b, pending == 2)) SetPending(s, pending);
+        if (s.host.listen(Planned(s, pending), pending == 2 ? -1 : s.a)) SetPending(s, pending);
         else MessageBeep(MB_ICONHAND);
-    } else if (id == ID_UNDO) {  // letzte Aktion: erst die Auswahl, danach den letzten Schnitt
+    } else if (id == ID_CLEAR) {
+        if (s.cuts.empty()) MessageBeep(MB_ICONHAND);
+        else if (hb::Dialog(s.wnd, L"Schneiden", L"Alle Schnitte entfernen und die Originaldatei zurückholen?", {{L"Entfernen", IDOK}, {L"Abbrechen", IDCANCEL}}, 0, IDCANCEL) == IDOK)
+            Apply(s, {});
+    } else if (id == ID_UNDO) {  // letzte Aktion: erst die Auswahl, danach die letzte Änderung an den Schnitten
         if (!s.history.empty()) {
-            s.a = s.history.back().first;
-            s.b = s.history.back().second;
+            s.a = s.history.back().a;
+            s.b = s.history.back().b;
+            s.cut = s.history.back().cut;
             s.history.pop_back();
-            Redraw(s);
-        } else if (s.host.undoCount() && s.host.undo()) Reset(s);
-        else MessageBeep(MB_ICONHAND);
+            Labels(s);
+        } else if (s.host.undo()) {
+            Reload(s);
+        } else MessageBeep(MB_ICONHAND);
     } else if (id == ID_CLOSE) {
         DestroyWindow(s.wnd);
         return;
@@ -190,11 +257,17 @@ inline void Paint(State& s, HDC dc) {
     SetBkMode(dc, TRANSPARENT);
     Fill(dc, {0, 0, Px(kW), Px(kHead)}, s.th.line);
     Text(dc, s.big, s.th.text, L"Schneiden – " + s.title, {Px(kPad), 0, Px(kW - 260), Px(kHead)}, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    Text(dc, s.tiny, s.th.dim, L"Linien ziehen · Klick setzt die Hörstelle · Rad auf der Welle zoomt, auf den Zahlen stellt es die Zeit · ← → 10 ms (Umschalt 100 ms, Strg 1 ms) · Leertaste hört/pausiert",
+    Text(dc, s.tiny, s.th.dim, L"Linien ziehen · „Ganzer Song“ zeigt alle Schnitte · Klick setzt die Hörstelle · Rad auf der Welle zoomt, auf den Zahlen stellt es die Zeit · ← → 10 ms (Umschalt 100 ms, Strg 1 ms) · Leertaste hört/pausiert",
          {Px(kPad), Px(kHead + 4), Px(kW - kPad), Px(kWaveTop - 4)}, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     RECT w = Wave();
     Fill(dc, w, s.th.line);
+    const COLORREF cutBg = RGB(105, 40, 48), cutLine = RGB(235, 100, 100);
+    for (int k = 0; k < (int)s.cuts.size(); k++) {
+        double from = k == s.cut ? s.a : s.cuts[k].first, to = k == s.cut ? s.b : s.cuts[k].second;
+        int x0 = std::max((int)w.left, X(s, from)), x1 = std::min((int)w.right, X(s, to));
+        if (x1 > x0) Fill(dc, {x0, w.top, x1, w.bottom}, cutBg);
+    }
     const std::vector<float>* wave = s.host.wave();
     int mid = (w.top + w.bottom) / 2, half = (w.bottom - w.top) / 2 - Px(6);
     if (wave && !wave->empty() && s.len > 0) {
@@ -208,6 +281,15 @@ inline void Paint(State& s, HDC dc) {
             Fill(dc, {x, mid - h, x + 1, mid + h}, t >= s.a && t <= s.b ? s.th.accent : s.th.dim);
         }
     } else Text(dc, s.text, s.th.dim, L"Wellenform wird geladen …", w, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    for (int k = 0; k < (int)s.cuts.size(); k++) {
+        if (k == s.cut) continue;  // dessen Linien sind die Auswahl
+        for (int which = 1; which <= 2; which++) {
+            int x = X(s, which == 1 ? s.cuts[k].first : s.cuts[k].second);
+            if (x < w.left - 1 || x > w.right + 1) continue;
+            Fill(dc, {x - Px(1), w.top, x + Px(1), w.bottom}, cutLine);
+            hb::Round(dc, {x - Px(5), which == 1 ? w.top : w.bottom - Px(14), x + Px(5), which == 1 ? w.top + Px(14) : w.bottom}, Px(4), cutLine);
+        }
+    }
     for (int k = 1; k <= 2; k++) {
         double t = k == 1 ? s.a : s.b;
         int x = X(s, t);
@@ -225,6 +307,7 @@ inline void Paint(State& s, HDC dc) {
     auto ox = [&](double t) { return o.left + (int)((o.right - o.left) * t / std::max(0.001, s.len)); };
     Fill(dc, {ox(s.v0), o.top, std::max(ox(s.v1), ox(s.v0) + 3), o.bottom}, s.th.dim);
     Fill(dc, {ox(s.a), o.top + Px(6), ox(s.b), o.bottom - Px(6)}, s.th.accent);
+    for (auto& c : s.cuts) Fill(dc, {ox(c.first), o.top, std::max(ox(c.second), ox(c.first) + 2), o.top + Px(5)}, cutLine);
 
     for (int which = 1; which <= 2; which++) {
         long long ms = (long long)((which == 1 ? s.a : s.b) * 1000 + 0.5);
@@ -301,12 +384,27 @@ inline LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         RECT w = Wave(), o = Overview();
         if (PtInRect(&w, pt)) {
             int da = std::abs(pt.x - X(*s, s->a)), db = std::abs(pt.x - X(*s, s->b));
-            if (std::min(da, db) <= hb::Px(10)) {  // an einer Linie: sie ziehen
-                s->drag = da <= db ? 1 : 2;
+            int drag = std::min(da, db) <= hb::Px(10) ? (da <= db ? 1 : 2) : 0;
+            for (int k = 0; !drag && k < (int)s->cuts.size(); k++) {  // Linie eines Schnitts: ihn auswählen und ziehen
+                int d1 = std::abs(pt.x - X(*s, s->cuts[k].first)), d2 = std::abs(pt.x - X(*s, s->cuts[k].second));
+                if (std::min(d1, d2) > hb::Px(10)) continue;
+                Select(*s, k);
+                drag = d1 <= d2 ? 1 : 2;
+            }
+            if (drag) {  // an einer Linie: sie ziehen
+                s->drag = drag;
                 SetCapture(h);
                 Remember(*s);
                 Move(*s, s->drag, T(*s, pt.x));
-            } else Seek(*s, T(*s, pt.x));  // dazwischen: nur die Hörstelle versetzen
+            } else {  // dazwischen: Hörstelle versetzen; in einem roten Bereich auch den Schnitt auswählen
+                double t = T(*s, pt.x);
+                int hit = -1;
+                for (int k = 0; k < (int)s->cuts.size(); k++)
+                    if (t >= s->cuts[k].first && t <= s->cuts[k].second) hit = k;
+                bool moved = s->cut >= 0 && (s->a != s->cuts[s->cut].first || s->b != s->cuts[s->cut].second);
+                if (!moved && (hit >= 0 || s->cut >= 0)) Select(*s, hit);  // verschobene Linien bleiben, bis man speichert oder zurücknimmt
+                Seek(*s, t);
+            }
         } else if (PtInRect(&o, pt)) {
             double span = s->v1 - s->v0, mid = s->len * (pt.x - o.left) / (o.right - o.left);
             s->v0 = std::max(0.0, std::min(s->len - span, mid - span / 2));
@@ -441,6 +539,7 @@ inline void Open(HWND owner, const std::wstring& songId, const std::wstring& tit
     button(L"Nur Auswahl behalten", ID_KEEP, 252, 460, 220);
     button(L"Rückgängig", ID_UNDO, kW - 24 - 150, 460, 150);
     button(L"✕", ID_CLOSE, kW - 46, 11, 34);
+    button(L"Alle Schnitte entfernen", ID_CLEAR, 24, 502, 220);
     auto middle = [&](const wchar_t* label, int id, int y) {  // zwischen den Rädern, etwas flacher
         button(label, id, 270, y, 220);
         SetWindowPos(GetDlgItem(s->wnd, id), nullptr, 0, 0, hb::Px(220), hb::Px(26), SWP_NOMOVE | SWP_NOZORDER);
@@ -450,7 +549,7 @@ inline void Open(HWND owner, const std::wstring& songId, const std::wstring& tit
     middle(L"Hier = Ende", ID_SETB, 358);
     SetWindowLongPtrW(s->wnd, GWLP_USERDATA, (LONG_PTR)s);
     g_ed = s;
-    Reset(*s);
+    Reload(*s);
     SetTimer(s->wnd, 1, 60, nullptr);
 }
 

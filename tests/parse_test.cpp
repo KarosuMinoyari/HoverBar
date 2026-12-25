@@ -31,6 +31,24 @@ int main() {
     auto c = ParseCuts(L"5000-8000;1000-2000,7000-9000;x;3-1;-5-10");
     CHECK(c.size() == 2 && c[0] == std::make_pair(1000, 2000) && c[1] == std::make_pair(5000, 9000));
     CHECK(ParseCuts(L"").empty());
+    std::string orig = "abcdefghijklmnopqrstuvwxyz0123456789", cut = "abcfghijklmnopqrstuvwx456789";
+    std::vector<std::pair<size_t, size_t>> gone;
+    auto find = [&](const std::string& now) { return FindCuts(orig.size(), now.size(), [&](size_t i, size_t j) { return orig[i] == now[j]; }, gone); };
+    CHECK(find(cut) && gone.size() == 2 && gone[0] == std::make_pair(size_t(3), size_t(5)) && gone[1] == std::make_pair(size_t(24), size_t(30)));
+    CHECK(find(orig) && gone.empty());
+    CHECK(find(orig.substr(10, 20)) && gone.size() == 2 && gone[0].second == 10 && gone[1].first == 30);
+    CHECK(!find("abcXYZ"));
+    CHECK(find("abcfghklmnopqrstuvwxyz0123456789") && gone.size() == 2 && gone[1] == std::make_pair(size_t(8), size_t(10)));  // nur 3 Blöcke zwischen zwei Schnitten
+    auto inOrig = CutsInOriginal({{10, 20}, {50, 60}}, {{5, 12}, {35, 45}});  // jetzige Zeiten: Nähte bei 10 und 40
+    CHECK(inOrig.size() == 2 && inOrig[0] == std::make_pair(5.0, 22.0) && inOrig[1] == std::make_pair(45.0, 65.0));
+    inOrig = CutsInOriginal({{10, 20}}, {{0, 10}, {30, 40}});  // Ende bzw. Anfang genau auf der Naht
+    CHECK(inOrig.size() == 2 && inOrig[0] == std::make_pair(0.0, 20.0) && inOrig[1] == std::make_pair(40.0, 50.0));
+    const unsigned char hdr[4] = {0xFF, 0xFA, 0xB2, 0x40};  // MPEG1, 192 kbit/s, mit Füllbyte und Prüfsumme
+    auto info = InfoFrame(hdr, 627, 258, 1000);
+    CHECK(info.size() == 626 && info[1] == 0xFB && info[2] == 0xB0 && std::string(info.begin() + 36, info.begin() + 40) == "Xing");
+    CHECK(info[43] == 3 && info[46] == 1 && info[47] == 2 && info[50] == ((1626 >> 8) & 255) && info[51] == (1626 & 255));
+    auto m = MergeCuts<double>({{5, 8}, {1, 2}, {7, 9}, {3, 3}});
+    CHECK(m.size() == 2 && m[1].first == 5 && m[1].second == 9);
     CHECK(StampLine(L"Hallo", 65.239) == L"[01:05.24]Hallo");
     CHECK(StampLine(L"[00:01.00][00:09]Hallo", 0) == L"[00:00.00]Hallo");
     CHECK(StampLine(L"[Refrain]", 1) == L"[00:01.00][Refrain]");
